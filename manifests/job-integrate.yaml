@@ -49,6 +49,9 @@ spec:
               readOnly: true
             - name: shared-volume
               mountPath: /shared-files
+            - name: authentik-seed-data
+              mountPath: /authentik-seed
+              readOnly: true
       containers:
         - name: main-container
           image: __JOB_IMAGE__

@@ -204,7 +204,7 @@ run_integrate_locally() {
     sh "$SCRIPT_DIR/scripts/01-integrate-health-check.sh"
     print_info "2/3 Reconcile authentik providers with the real control plane URL"
     sh "$SCRIPT_DIR/scripts/02-authentik-setup.sh"
-    print_info "3/3 Run:AI IDP + project"
+    print_info "3/3 Run:AI IDP, projects and access rules"
     sh "$SCRIPT_DIR/scripts/03-runai-setup.sh"
 }
 
@@ -243,14 +243,10 @@ display_summary() {
         echo "  • SAML metadata:         $PUBLIC_URL/application/saml/$SAML_APP_SLUG/metadata/"
     fi
     echo ""
-    print_info "Pre-configured users (password: 123456):"
-    echo "  • john.doe@acme.zzz (admin-group)"
-    echo "  • jane.smith@acme.zzz (developer-group)"
-    echo "  • steve.johnson@acme.zzz (read-only-group)"
-    echo "  • jacky.fox@acme.zzz (read-only-group)"
-    echo "  • blip.blop@acme.zzz (read-only-group)"
+    print_seeded_directory
     echo ""
-    print_info "The developer-group is granted the AI practitioner role on project 'dev-team'."
+    print_info "Each team group holds the AI practitioner role on its own project;"
+    print_info "runai-admins is bound at tenant scope and runai-viewers at department scope."
     echo ""
     if [ "${INTEGRATE_MODE:-local}" = "in-cluster" ]; then
         print_info "To verify:"

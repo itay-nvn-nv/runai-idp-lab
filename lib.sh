@@ -59,6 +59,29 @@ command_exists() {
     command -v "$1" >/dev/null 2>&1
 }
 
+# The roster is too long to print in full, so summarise it from realm.json and
+# name one login per persona for whoever is about to demo the thing.
+print_seeded_directory() {
+    local seed="$SCRIPT_DIR/realm.json"
+    if [ ! -f "$seed" ]; then
+        return 0
+    fi
+
+    local users teams entitlements
+    users=$(jq -r '.users | length' "$seed")
+    teams=$(jq -r '[.groups[] | select(.attributes.kind == "team")] | length' "$seed")
+    entitlements=$(jq -r '[.groups[] | select(.attributes.kind == "entitlement")] | length' "$seed")
+
+    print_info "Seeded directory (every password is 123456):"
+    echo "  • $users users across $teams org groups and $entitlements Run:AI entitlement groups"
+    echo "  • Tenant admin:    gregory.patel@acme.zzz   (it-infrastructure + runai-admins)"
+    echo "  • Dept admin:      maya.rosen@acme.zzz      (research-llm + runai-department-admins)"
+    echo "  • Researcher:      wei.chen@acme.zzz        (research-llm + runai-researchers)"
+    echo "  • Viewer:          rachel.adler@acme.zzz    (finance-ops + runai-viewers)"
+    echo "  • Service account: svc-training-pipeline@acme.zzz"
+    echo "  • Full roster in realm.json; pedro.alvarez is seeded deactivated on purpose"
+}
+
 check_prerequisites() {
     local extra_cmds=("$@")
     print_section "Checking Prerequisites"

@@ -12,7 +12,7 @@ SKIP_RUNAI=false
 usage() {
     echo "Usage: $0 [--integration-only | --all]"
     echo ""
-    echo "  --integration-only  Remove the Run:AI IDP, project, and access rules."
+    echo "  --integration-only  Remove the Run:AI IDP, projects, and access rules."
     echo "                      Keeps the standalone authentik instance."
     echo "  --all               Delete the authentik namespace (default)."
 }
@@ -24,8 +24,8 @@ confirm_cleanup() {
         print_warning "This will DELETE the Run:AI integration only:"
         echo ""
         echo "  Run:AI resources:"
-        echo "    - Access rules for 'developer-group'"
-        echo "    - Project: dev-team"
+        echo "    - Access rules held by the seeded groups"
+        echo "    - Projects listed in realm.json"
         echo "    - IDP configuration"
         echo ""
         echo "  authentik stays running. Provider redirect URIs are left as-is."
@@ -39,8 +39,8 @@ confirm_cleanup() {
         fi
         echo ""
         echo "  Run:AI (if this instance was integrated):"
-        echo "    - Access rules for 'developer-group'"
-        echo "    - Project: dev-team"
+        echo "    - Access rules held by the seeded groups"
+        echo "    - Projects listed in realm.json"
         echo "    - IDP configuration"
         echo ""
         print_warning "This operation CANNOT be undone!"
@@ -129,66 +129,60 @@ delete_runai_resources() {
     fi
     print_success "Authenticated with Run:AI"
 
-    local existing_projects project_id
-    existing_projects=$(curl -s --connect-timeout 10 --max-time 30 "$RUNAI_CTRL_PLANE_URL/api/v1/org-unit/projects" \
-        -H "authorization: Bearer $runai_token")
+    # The projects and the groups that hold permissions on them are whatever the
+    # seed asked integrate to create, so read them back from the same file.
+    local seeded_groups seeded_projects
+    seeded_groups=$(jq -c '[.groups[]?.name]' "$SCRIPT_DIR/realm.json" 2>/dev/null || echo '[]')
+    seeded_projects=$(jq -r '.runai.projects[]?.name' "$SCRIPT_DIR/realm.json" 2>/dev/null || true)
 
-    if echo "$existing_projects" | jq -e 'type == "array"' >/dev/null 2>&1; then
-        project_id=$(echo "$existing_projects" | jq -r '.[] | select(.name=="dev-team") | .id // empty')
+    print_info "Deleting access rules for the seeded groups..."
+    local existing_rules rule_ids http_code
+    existing_rules=$(curl -s --connect-timeout 10 --max-time 30 "$RUNAI_CTRL_PLANE_URL/api/v1/authorization/access-rules" \
+        -H "authorization: Bearer $runai_token" \
+        | jq -c 'if type == "array" then . else (.accessRules // .rules // .data // []) end')
+
+    rule_ids=$(echo "$existing_rules" | jq -r --argjson subjects "$seeded_groups" \
+        '.[]? | select(.subjectType == "group") | select(.subjectId as $s | $subjects | index($s)) | .id')
+
+    if [ -n "$rule_ids" ]; then
+        while IFS= read -r rule_id; do
+            if [ -n "$rule_id" ] && [ "$rule_id" != "null" ]; then
+                http_code=$(curl -s --connect-timeout 10 --max-time 30 -o /dev/null -w "%{http_code}" -X DELETE \
+                    "$RUNAI_CTRL_PLANE_URL/api/v1/authorization/access-rules/$rule_id" \
+                    -H "authorization: Bearer $runai_token")
+                if [ "$http_code" = "200" ] || [ "$http_code" = "204" ]; then
+                    print_success "Deleted access rule: $rule_id"
+                else
+                    print_warning "Failed to delete access rule: $rule_id (HTTP $http_code)"
+                fi
+            fi
+        done <<< "$rule_ids"
     else
-        project_id=$(echo "$existing_projects" | jq -r '.projects[]? | select(.name=="dev-team") | .id // empty')
-        if [ -z "$project_id" ] || [ "$project_id" = "null" ]; then
-            project_id=$(echo "$existing_projects" | jq -r '.data[]? | select(.name=="dev-team") | .id // empty')
-        fi
+        print_info "No access rules found for the seeded groups"
     fi
 
-    if [ -n "$project_id" ] && [ "$project_id" != "null" ]; then
-        print_info "Deleting access rules for project 'dev-team'..."
-        local existing_rules rule_ids
-        existing_rules=$(curl -s --connect-timeout 10 --max-time 30 "$RUNAI_CTRL_PLANE_URL/api/v1/authorization/access-rules" \
-            -H "authorization: Bearer $runai_token")
+    local existing_projects project_id project_name
+    existing_projects=$(curl -s --connect-timeout 10 --max-time 30 "$RUNAI_CTRL_PLANE_URL/api/v1/org-unit/projects" \
+        -H "authorization: Bearer $runai_token" \
+        | jq -c 'if type == "array" then . else (.projects // .data // []) end')
 
-        if echo "$existing_rules" | jq -e 'type == "array"' >/dev/null 2>&1; then
-            rule_ids=$(echo "$existing_rules" | jq -r ".[] | select(.scopeId==\"$project_id\") | .id")
-        else
-            rule_ids=$(echo "$existing_rules" | jq -r ".accessRules[]? | select(.scopeId==\"$project_id\") | .id")
-            if [ -z "$rule_ids" ]; then
-                rule_ids=$(echo "$existing_rules" | jq -r ".rules[]? | select(.scopeId==\"$project_id\") | .id")
-            fi
-            if [ -z "$rule_ids" ]; then
-                rule_ids=$(echo "$existing_rules" | jq -r ".data[]? | select(.scopeId==\"$project_id\") | .id")
-            fi
+    while IFS= read -r project_name; do
+        [ -n "$project_name" ] || continue
+        project_id=$(echo "$existing_projects" | jq -r --arg n "$project_name" \
+            '[.[]? | select(.name == $n) | .id] | first // empty')
+        if [ -z "$project_id" ]; then
+            print_info "Project '$project_name' not found"
+            continue
         fi
-
-        if [ -n "$rule_ids" ]; then
-            while IFS= read -r rule_id; do
-                if [ -n "$rule_id" ] && [ "$rule_id" != "null" ]; then
-                    local http_code
-                    http_code=$(curl -s --connect-timeout 10 --max-time 30 -o /dev/null -w "%{http_code}" -X DELETE \
-                        "$RUNAI_CTRL_PLANE_URL/api/v1/authorization/access-rules/$rule_id" \
-                        -H "authorization: Bearer $runai_token")
-                    if [ "$http_code" = "200" ] || [ "$http_code" = "204" ]; then
-                        print_success "Deleted access rule: $rule_id"
-                    else
-                        print_warning "Failed to delete access rule: $rule_id (HTTP $http_code)"
-                    fi
-                fi
-            done <<< "$rule_ids"
-        fi
-
-        print_info "Deleting project 'dev-team'..."
-        local http_code
         http_code=$(curl -s --connect-timeout 10 --max-time 30 -o /dev/null -w "%{http_code}" -X DELETE \
             "$RUNAI_CTRL_PLANE_URL/api/v1/org-unit/projects/$project_id" \
             -H "authorization: Bearer $runai_token")
         if [ "$http_code" = "200" ] || [ "$http_code" = "204" ]; then
-            print_success "Deleted project 'dev-team'"
+            print_success "Deleted project '$project_name'"
         else
-            print_warning "Failed to delete project (HTTP $http_code)"
+            print_warning "Failed to delete project '$project_name' (HTTP $http_code)"
         fi
-    else
-        print_info "Project 'dev-team' not found"
-    fi
+    done <<< "$seeded_projects"
 
     print_info "Deleting IDP configuration..."
     local idp_list idp_aliases http_code
@@ -284,7 +278,7 @@ display_summary() {
     else
         print_success "Standalone authentik namespace removed"
         if [ "$SKIP_RUNAI" != true ]; then
-            echo "  • Run:AI IDP, project 'dev-team', and access rules"
+            echo "  • Run:AI IDP, the seeded projects, and their access rules"
         fi
     fi
     echo ""

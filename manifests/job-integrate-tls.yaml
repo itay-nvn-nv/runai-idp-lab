@@ -55,6 +55,9 @@ spec:
               readOnly: true
             - name: shared-volume
               mountPath: /shared-files
+            - name: authentik-seed-data
+              mountPath: /authentik-seed
+              readOnly: true
             - name: tls
               mountPath: /tls
               readOnly: true

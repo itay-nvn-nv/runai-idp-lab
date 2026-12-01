@@ -656,12 +656,7 @@ display_summary() {
     print_info "Providers use placeholder control-plane URLs:"
     echo "  $PLACEHOLDER_RUNAI_CTRL_PLANE_URL"
     echo ""
-    print_info "Pre-configured users (password: 123456):"
-    echo "  • john.doe@acme.zzz (admin-group)"
-    echo "  • jane.smith@acme.zzz (developer-group)"
-    echo "  • steve.johnson@acme.zzz (read-only-group)"
-    echo "  • jacky.fox@acme.zzz (read-only-group)"
-    echo "  • blip.blop@acme.zzz (read-only-group)"
+    print_seeded_directory
     echo ""
     print_info "This instance is independent of any Run:AI control plane."
     print_info "When you have a control plane URL, attach it with:"

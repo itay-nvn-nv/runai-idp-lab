@@ -9,7 +9,7 @@ It can run indefinitely on its own; attaching a control plane is a separate, opt
 ## What you get
 
 1. **`deploy.sh`** — Helm release `authentik` (server + worker + PostgreSQL, fronted by an Ingress, a Gateway API HTTPRoute, or a LoadBalancer), a bootstrap admin with an API token, and the users and groups seeded with **placeholder** control-plane URLs.
-2. **`integrate.sh`** *(optional)* — given a Run:AI control plane URL, reconcile the providers, create the IDP connector, sample project `dev-team`, and the developer-group access rule.
+2. **`integrate.sh`** *(optional)* — given a Run:AI control plane URL, reconcile the providers, create the IDP connector, and create the projects and group access rules listed in `realm.json`.
 3. **`cleanup.sh`** — remove the integration only, or the whole install.
 
 Both an OIDC and a SAML provider are created, sitting side by side over the same user base. Only one is attached to Run:AI at a time; `RUNAI_IDP_TYPE` picks which.
@@ -154,31 +154,102 @@ The job:
 
 1. Checks authentik and Run:AI are reachable
 2. Re-runs `02-authentik-setup.sh`, which is create-or-reconcile: existing objects get their redirect URI / ACS URL / audience rewritten to the real control plane URL
-3. Reuses `03-runai-setup.sh` to create the IDP, rewrite the provider redirect URI with the generated alias, and create project `dev-team` + the developer-group rule
+3. Reuses `03-runai-setup.sh` to create the IDP, rewrite the provider redirect URI with the generated alias, and create the projects and access rules from the `runai` section of `realm.json`
 
 ## Seeded users and groups
 
 From [`realm.json`](realm.json). Edit that file before deploying, or manage users in the admin UI afterwards.
 
+The directory models a small AI research company — 20 people in eight teams — rather than a set of permission tiers. Groups come on two axes, which is how a real directory is usually laid out:
+
+- **Org groups** (`attributes.kind: team`) say who you work with. The GID is the team's POSIX group, and every member carries it as their primary `GID`, so teammates share ownership of the project directory a workload mounts.
+- **Entitlement groups** (`attributes.kind: entitlement`) say what you may do in Run:AI. They cut across teams and are what the tenant- and department-scoped access rules bind to.
+
+Every user belongs to one org group and (except the service account) one entitlement group, so `GROUPS` and `SUPPLEMENTARYGROUPS` carry more than one value and the mapping is actually exercised.
+
 ### Users
 
-| Name | Email | Username | Password | Group | UID | GID |
-|--|--|--|--|--|--|--|
-| John Doe | `john.doe@acme.zzz` | `john.doe` | `123456` | `admin-group` | 3010 | 6010 |
-| Jane Smith | `jane.smith@acme.zzz` | `jane.smith` | `123456` | `developer-group` | 3020 | 6020 |
-| Steve Johnson | `steve.johnson@acme.zzz` | `steve.johnson` | `123456` | `read-only-group` | 3030 | 6030 |
-| Jacky Fox | `jacky.fox@acme.zzz` | `jacky.fox` | `123456` | `read-only-group` | 3040 | 6040 |
-| Blip Blop | `blip.blop@acme.zzz` | `blip.blop` | `123456` | `read-only-group` | 3050 | 6050 |
+Sign in with the email below; every password is `123456`.
+
+The last column is what each person can do in Run:AI, which follows entirely from their groups: the org group carries `AI practitioner` on that team's project, and the entitlement group carries the tenant- or department-scoped role. `runai-researchers` has no rule of its own, so for its members the org group is the whole story. Which project each team maps to, and the scope of each role, is in [Projects and access rules](#projects-and-access-rules).
+
+| Email | Name | Title | Org group | Entitlement group | UID | GID | Run:AI role |
+|--|--|--|--|--|--|--|--|
+| `maya.rosen@acme.zzz` | Maya Rosen | Head of Research | `research-llm` | `runai-department-admins` | 3101 | 6100 | AI practitioner + Department administrator |
+| `daniel.okafor@acme.zzz` | Daniel Okafor | Principal Research Scientist | `research-llm` | `runai-researchers` | 3102 | 6100 | AI practitioner |
+| `wei.chen@acme.zzz` | Wei Chen | Research Scientist | `research-llm` | `runai-researchers` | 3103 | 6100 | AI practitioner |
+| `priya.nair@acme.zzz` | Priya Nair | PhD Research Intern | `research-llm` | `runai-researchers` | 3104 | 6100 | AI practitioner |
+| `tomas.varga@acme.zzz` | Tomas Varga | Computer Vision Team Lead | `research-vision` | `runai-researchers` | 3201 | 6200 | AI practitioner |
+| `aisha.rahman@acme.zzz` | Aisha Rahman | Research Scientist | `research-vision` | `runai-researchers` | 3202 | 6200 | AI practitioner |
+| `lucas.moreau@acme.zzz` | Lucas Moreau | Research Engineer | `research-vision` | `runai-researchers` | 3203 | 6200 | AI practitioner |
+| `ivan.petrov@acme.zzz` | Ivan Petrov | ML Platform Engineering Lead | `ml-platform` | `runai-admins` | 3301 | 6300 | AI practitioner + System administrator |
+| `sara.lindqvist@acme.zzz` | Sara Lindqvist | MLOps Engineer | `ml-platform` | `runai-researchers` | 3302 | 6300 | AI practitioner |
+| `omar.haddad@acme.zzz` | Omar Haddad | Site Reliability Engineer | `ml-platform` | `runai-admins` | 3303 | 6300 | AI practitioner + System administrator |
+| `nina.kovac@acme.zzz` | Nina Kovac | Data Engineering Lead | `data-engineering` | `runai-researchers` | 3401 | 6400 | AI practitioner |
+| `kofi.mensah@acme.zzz` | Kofi Mensah | Data Engineer | `data-engineering` | `runai-researchers` | 3402 | 6400 | AI practitioner |
+| `hannah.weiss@acme.zzz` | Hannah Weiss | Data Annotation Specialist | `data-engineering` | `runai-viewers` | 3403 | 6400 | AI practitioner + Department viewer |
+| `gregory.patel@acme.zzz` | Gregory Patel | IT Systems Administrator | `it-infrastructure` | `runai-admins` | 3501 | 6500 | System administrator |
+| `elena.costa@acme.zzz` | Elena Costa | Identity and Access Administrator | `it-infrastructure` | `runai-admins` | 3502 | 6500 | System administrator |
+| `rachel.adler@acme.zzz` | Rachel Adler | Finance Business Partner | `finance-ops` | `runai-viewers` | 3601 | 6600 | Department viewer |
+| `marco.rossi@acme.zzz` | Marco Rossi | Research Program Manager | `finance-ops` | `runai-viewers` | 3602 | 6600 | Department viewer |
+| `yuki.tanaka@acme.zzz` | Yuki Tanaka | Visiting Researcher (university partner) | `external-collaborators` | `runai-researchers` | 3701 | 6700 | AI practitioner |
+| `pedro.alvarez@acme.zzz` | Pedro Alvarez | Partner Research Intern — **deactivated** | `external-collaborators` | `runai-viewers` | 3702 | 6700 | AI practitioner + Department viewer |
+| `svc-training-pipeline@acme.zzz` | Training Pipeline Service Account | Automation account for scheduled training jobs | `service-accounts` | — | 3900 | 6900 | AI practitioner |
+
+`it-infrastructure` and `finance-ops` have no project of their own, so their members hold only the role their entitlement group grants. The two groups whose project is not named after them are `service-accounts`, which works inside `ml-platform`, and `external-collaborators`, which works inside `external-collab`.
+
+`pedro.alvarez` is seeded with `"enabled": false` so the lab includes an offboarded account whose contract ended: the user, groups and password all exist, but sign-in is refused until someone reactivates it. Flip the flag in `realm.json`, or the toggle in Directory → Users, to see the difference at the login screen.
+
+UIDs are allocated per division (31xx language model research, 32xx vision, 33xx platform, 34xx data, 35xx IT, 36xx finance, 37xx external, 39xx automation), which is how sites with POSIX home directories usually hand them out.
 
 These are regular users, not authentik administrators; they can sign in to Run:AI but cannot reach the authentik admin interface.
 
 ### Groups
 
-| Group Name | Group GID | Description |
-|--|--|--|
-| `admin-group` | 6510 | Full administrative access |
-| `developer-group` | 6520 | Development team access (has Run:AI project permissions after integration) |
-| `read-only-group` | 6530 | Read-only access |
+| Group | GID | Kind | Purpose |
+|--|--|--|--|
+| `research-llm` | 6100 | team | Language model research team |
+| `research-vision` | 6200 | team | Computer vision research team |
+| `ml-platform` | 6300 | team | ML platform and infrastructure engineering |
+| `data-engineering` | 6400 | team | Dataset pipelines, curation and annotation |
+| `it-infrastructure` | 6500 | team | Corporate IT and identity administration |
+| `finance-ops` | 6600 | team | Finance and research program management |
+| `external-collaborators` | 6700 | team | University partners and contractors, time-boxed access |
+| `service-accounts` | 6900 | team | Non-human accounts used by automation |
+| `runai-admins` | 7001 | entitlement | System administrator at tenant scope |
+| `runai-department-admins` | 7002 | entitlement | Department administrator over the research department |
+| `runai-researchers` | 7010 | entitlement | Submits workloads; shared POSIX group for the datasets mount |
+| `runai-viewers` | 7020 | entitlement | Read-only access to workloads, quota and cost reporting |
+
+### Projects and access rules
+
+`integrate.sh` reads the `runai` section of `realm.json` and creates one project per team, then binds groups to roles:
+
+| Group | Run:AI role | Scope | Role id on 2.26 |
+|--|--|--|--|
+| `research-llm` | AI practitioner | project `research-llm` (8 GPU deserved) | 21 |
+| `research-vision` | AI practitioner | project `research-vision` (4 GPU) | 21 |
+| `ml-platform` | AI practitioner | project `ml-platform` (2 GPU) | 21 |
+| `service-accounts` | AI practitioner | project `ml-platform` | 21 |
+| `data-engineering` | AI practitioner | project `data-engineering` (1 GPU) | 21 |
+| `external-collaborators` | AI practitioner | project `external-collab` (1 GPU) | 21 |
+| `runai-admins` | System administrator | tenant | 11 |
+| `runai-department-admins` | Department administrator | department | 24 |
+| `runai-viewers` | Department viewer | department | 17 |
+
+A Run:AI access rule is a (subject, role, scope) triple, so a project-scoped role has to be bound to the group that defines the project's membership — which is why the team groups, not `runai-researchers`, carry the practitioner rules. `runai-researchers` has no rule of its own on purpose: it exists as the entitlement marker IT manages, and its GID rides along in `SUPPLEMENTARYGROUPS` as the shared group for a datasets mount. That asymmetry is deliberate; not every directory group has to map to an access rule.
+
+`Department viewer` rather than `Viewer` for the read-only group: the two differ only in that `Viewer` adds node, node pool and network topology visibility, which finance and program management have no reason to see.
+
+#### Role resolution
+
+Role ids are database identities the control plane hands out while seeding its predefined roles, not constants, so `03-runai-setup.sh` resolves them by name from `/api/v1/authorization/roles` on every run. The id column above is what a 2.26 tenant happens to produce; do not rely on it. Each rule may list several candidate names so a rename between releases does not break the seed.
+
+**No legacy roles are used.** The control plane still serves its deprecated roles — `Research manager`, `L1 researcher`, `L2 researcher`, `ML engineer`, `Environment administrator`, `Credentials administrator`, `Data source administrator`, `Compute resource administrator`, `Template administrator`, `Data volume administrator`, and whichever role it has renamed to `… (Legacy)` — and they answer the roles API like any other, so a seed could bind one by accident. `role_id_for` filters them out, which means asking for a deprecated role resolves to nothing and the rule is skipped rather than silently applied.
+
+A rule whose role or scope cannot be resolved is skipped with a warning, and the script fails outright if that happened to every rule — an IDP with no authorised users is worth stopping for. The tenant id, which no endpoint returns on its own, is read back from the control plane's own tenant-scoped admin rule.
+
+To change the shape of the organisation, edit `realm.json` and re-run. New users and groups are created on the next seed; existing ones are left alone so edits made in the admin UI survive.
 
 ## CLI v1 Support (Optional)
 
@@ -239,7 +310,7 @@ Remove Run:AI objects only (authentik stays):
 ./cleanup.sh --integration-only
 ```
 
-That deletes every IDP registered on the control plane, the `dev-team` project, and its access rules, then resets the stored control-plane URL to the placeholder. Provider redirect URIs are left pointing at the old alias; the next integrate rewrites them.
+That deletes every IDP registered on the control plane, every project named in `realm.json`, and every access rule held by a seeded group, then resets the stored control-plane URL to the placeholder. Provider redirect URIs are left pointing at the old alias; the next integrate rewrites them.
 
 Destroy the Helm release and namespace (and Run:AI objects if integrated):
 

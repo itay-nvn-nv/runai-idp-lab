@@ -49,6 +49,9 @@ mkdir -p "$SHARED"
 
 # ---------------------------------------------------------------- API helpers
 
+# JSON is piped into jq with printf, never echo: API payloads carry "\n" inside
+# descriptions, and the echo of a POSIX shell (macOS /bin/sh, dash, busybox)
+# expands those into real newlines, which makes the document invalid.
 api() {
   _method="$1"; _path="$2"; _body="${3:-}"
   if [ -n "$_body" ]; then
@@ -120,10 +123,10 @@ find_pk_by_name() {
 echo ""
 echo "[1/8] Verifying authentik API token..."
 WHOAMI=$(api GET /core/users/me/ || true)
-AK_ADMIN=$(echo "$WHOAMI" | jq -r '.user.username // empty')
+AK_ADMIN=$(printf '%s\n' "$WHOAMI" | jq -r '.user.username // empty')
 if [ -z "$AK_ADMIN" ]; then
   echo "ERROR: Could not authenticate against $AK_API with the bootstrap token"
-  echo "$WHOAMI" | head -c 500
+  printf '%s\n' "$WHOAMI" | head -c 500
   echo
   exit 1
 fi
@@ -219,18 +222,20 @@ jq -r '.groups[]?.name' "$SEED" > /tmp/group_names
 
 while IFS= read -r gname; do
   [ -n "$gname" ] || continue
-  ggid=$(jq -r --arg n "$gname" '
-    .groups[] | select(.name == $n)
-    | (.attributes.GID // empty)
-    | if type == "array" then .[0] else . end // ""' "$SEED")
+  # GID is written as a single-element array for Keycloak compatibility;
+  # authentik stores attributes as plain YAML, so flatten it and carry the rest
+  # (kind, description) through untouched so the group documents itself in the UI.
+  gattrs=$(jq -c --arg n "$gname" '
+    .groups[] | select(.name == $n) | (.attributes // {})
+    | if has("GID") then .GID |= (if type == "array" then (.[0] // "") else . end) else . end' "$SEED")
+  ggid=$(printf '%s\n' "$gattrs" | jq -r '.GID // ""')
 
   gpk=$(api_find /core/groups/ name "$gname" | jq -r '.results[0].pk // empty')
   if [ -n "$gpk" ]; then
     echo "  = group '$gname' already exists"
   else
-    payload=$(jq -n --arg name "$gname" --arg gid "$ggid" \
-      '{name: $name, is_superuser: false,
-        attributes: (if $gid == "" then {} else {GID: $gid} end)}')
+    payload=$(jq -n --arg name "$gname" --argjson attrs "$gattrs" \
+      '{name: $name, is_superuser: false, attributes: $attrs}')
     code=$(api_code POST /core/groups/ "$payload")
     die_on_code "$code" "Failed to create group '$gname'"
     gpk=$(jq -r '.pk' "$RESP")
@@ -250,19 +255,21 @@ while IFS= read -r uname; do
   [ -n "$uname" ] || continue
   u=$(jq -c --arg n "$uname" '.users[] | select(.username == $n)' "$SEED")
 
-  uemail=$(echo "$u" | jq -r '.email // ""')
-  ufull=$(echo "$u" | jq -r '[.firstName, .lastName] | map(select(. != null and . != "")) | join(" ")')
-  uuid_attr=$(echo "$u" | jq -r '.attributes.UID // ""')
-  ugid_attr=$(echo "$u" | jq -r '.attributes.GID // ""')
-  upass=$(echo "$u" | jq -r '.credentials[0].value // ""')
+  uemail=$(printf '%s\n' "$u" | jq -r '.email // ""')
+  ufull=$(printf '%s\n' "$u" | jq -r '[.firstName, .lastName] | map(select(. != null and . != "")) | join(" ")')
+  uattrs=$(printf '%s\n' "$u" | jq -c '.attributes // {}')
+  uuid_attr=$(printf '%s\n' "$uattrs" | jq -r '.UID // ""')
+  ugid_attr=$(printf '%s\n' "$uattrs" | jq -r '.GID // ""')
+  uactive=$(printf '%s\n' "$u" | jq -r 'if .enabled == false then "false" else "true" end')
+  upass=$(printf '%s\n' "$u" | jq -r '.credentials[0].value // ""')
 
   group_pks='[]'
-  echo "$u" | jq -r '.groups[]?' > /tmp/user_groups
+  printf '%s\n' "$u" | jq -r '.groups[]?' > /tmp/user_groups
   while IFS= read -r gname; do
     [ -n "$gname" ] || continue
     gpk=$(awk -F'\t' -v n="$gname" '$1 == n {print $2}' /tmp/groups.map)
     if [ -n "$gpk" ]; then
-      group_pks=$(echo "$group_pks" | jq -c --arg p "$gpk" '. + [$p]')
+      group_pks=$(printf '%s\n' "$group_pks" | jq -c --arg p "$gpk" '. + [$p]')
     else
       echo "  ! group '$gname' for user '$uname' was not created; skipping membership"
     fi
@@ -278,22 +285,28 @@ while IFS= read -r uname; do
     --arg username "$uname" \
     --arg name "$ufull" \
     --arg email "$uemail" \
-    --arg uid "$uuid_attr" \
-    --arg gid "$ugid_attr" \
+    --argjson active "$uactive" \
+    --argjson attrs "$uattrs" \
     --argjson groups "$group_pks" \
-    '{username: $username, name: $name, email: $email, is_active: true,
+    '{username: $username, name: $name, email: $email, is_active: $active,
       path: "users", type: "internal", groups: $groups,
-      attributes: {UID: $uid, GID: $gid}}')
+      attributes: $attrs}')
   code=$(api_code POST /core/users/ "$payload")
   die_on_code "$code" "Failed to create user '$uname'"
   upk=$(jq -r '.pk' "$RESP")
 
+  # A deactivated account still gets its password so re-enabling it in the UI
+  # is enough to turn the offboarded user back into a working login.
   if [ -n "$upass" ]; then
     pwpayload=$(jq -n --arg p "$upass" '{password: $p}')
     code=$(api_code POST "/core/users/$upk/set_password/" "$pwpayload")
     die_on_code "$code" "Failed to set password for '$uname'"
   fi
-  echo "  + user '$uname' (UID ${uuid_attr:-none}, GID ${ugid_attr:-none})"
+  if [ "$uactive" = "false" ]; then
+    echo "  + user '$uname' (UID ${uuid_attr:-none}, GID ${ugid_attr:-none}, DEACTIVATED)"
+  else
+    echo "  + user '$uname' (UID ${uuid_attr:-none}, GID ${ugid_attr:-none})"
+  fi
 done < /tmp/user_names
 
 # -------------------------------------------------------- [5] property maps
@@ -366,7 +379,7 @@ OIDC_MAPPINGS=$(jq -n --arg p "$RUNAI_SCOPE_PK" '[$p]')
 for scope in openid email profile; do
   pk=$(default_scope_pk "$scope")
   if [ -n "$pk" ]; then
-    OIDC_MAPPINGS=$(echo "$OIDC_MAPPINGS" | jq -c --arg p "$pk" '. + [$p]')
+    OIDC_MAPPINGS=$(printf '%s\n' "$OIDC_MAPPINGS" | jq -c --arg p "$pk" '. + [$p]')
   fi
 done
 
@@ -428,19 +441,19 @@ if [ -n "$OIDC_PROVIDER_PK" ]; then
     echo "  = OAuth2 provider 'Run:AI OIDC' keeps its resolved redirect URI"
   else
     echo "  = OAuth2 provider 'Run:AI OIDC' exists; reconciling redirect URI"
-    patch=$(echo "$patch" | jq -c --arg u "$BROKER_URI" \
+    patch=$(printf '%s\n' "$patch" | jq -c --arg u "$BROKER_URI" \
       '.redirect_uris = [{matching_mode: "strict", url: $u}]')
   fi
-  if [ "$(echo "$EXISTING" | jq -c '.grant_types // []')" = "[]" ]; then
+  if [ "$(printf '%s\n' "$EXISTING" | jq -c '.grant_types // []')" = "[]" ]; then
     echo "  + enabling grant types on 'Run:AI OIDC'"
-    patch=$(echo "$patch" | jq -c --argjson g "$OIDC_GRANT_TYPES" '.grant_types = $g')
+    patch=$(printf '%s\n' "$patch" | jq -c --argjson g "$OIDC_GRANT_TYPES" '.grant_types = $g')
   fi
 
   if [ "$patch" != "{}" ]; then
     code=$(api_code PATCH "/providers/oauth2/$OIDC_PROVIDER_PK/" "$patch")
     if ! ok_code "$code"; then
       # Releases before 2024.8 stored redirect URIs as a newline-separated string.
-      patch=$(echo "$patch" | jq -c --arg u "$BROKER_URI" \
+      patch=$(printf '%s\n' "$patch" | jq -c --arg u "$BROKER_URI" \
         'if has("redirect_uris") then .redirect_uris = $u else . end')
       code=$(api_code PATCH "/providers/oauth2/$OIDC_PROVIDER_PK/" "$patch")
       die_on_code "$code" "Failed to update OAuth2 provider"
@@ -466,7 +479,7 @@ else
      | if $inf == "" then . else . + {invalidation_flow: $inf} end')
   code=$(api_code POST /providers/oauth2/ "$payload")
   if ! ok_code "$code" && grep -q redirect_uris "$RESP" 2>/dev/null; then
-    payload=$(echo "$payload" | jq -c --arg u "$BROKER_URI" '.redirect_uris = $u')
+    payload=$(printf '%s\n' "$payload" | jq -c --arg u "$BROKER_URI" '.redirect_uris = $u')
     code=$(api_code POST /providers/oauth2/ "$payload")
   fi
   die_on_code "$code" "Failed to create OAuth2 provider"

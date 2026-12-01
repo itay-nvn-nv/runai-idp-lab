@@ -1,11 +1,11 @@
 {
   "users": [
     {
-      "email": "john.doe@acme.zzz",
-      "username": "john.doe",
+      "email": "maya.rosen@acme.zzz",
+      "username": "maya.rosen",
       "enabled": true,
-      "firstName": "John",
-      "lastName": "Doe",
+      "firstName": "Maya",
+      "lastName": "Rosen",
       "credentials": [
         {
           "type": "password",
@@ -14,20 +14,23 @@
         }
       ],
       "groups": [
-        "admin-group"
+        "research-llm",
+        "runai-department-admins"
       ],
       "emailVerified": true,
       "attributes": {
-        "UID": "3010",
-        "GID": "6010"
+        "UID": "3101",
+        "GID": "6100",
+        "title": "Head of Research",
+        "department": "Research"
       }
     },
     {
-      "email": "jane.smith@acme.zzz",
-      "username": "jane.smith",
+      "email": "daniel.okafor@acme.zzz",
+      "username": "daniel.okafor",
       "enabled": true,
-      "firstName": "Jane",
-      "lastName": "Smith",
+      "firstName": "Daniel",
+      "lastName": "Okafor",
       "credentials": [
         {
           "type": "password",
@@ -36,20 +39,23 @@
         }
       ],
       "groups": [
-        "developer-group"
+        "research-llm",
+        "runai-researchers"
       ],
       "emailVerified": true,
       "attributes": {
-        "UID": "3020",
-        "GID": "6020"
+        "UID": "3102",
+        "GID": "6100",
+        "title": "Principal Research Scientist",
+        "department": "Research"
       }
     },
     {
-      "email": "steve.johnson@acme.zzz",
-      "username": "steve.johnson",
+      "email": "wei.chen@acme.zzz",
+      "username": "wei.chen",
       "enabled": true,
-      "firstName": "Steve",
-      "lastName": "Johnson",
+      "firstName": "Wei",
+      "lastName": "Chen",
       "credentials": [
         {
           "type": "password",
@@ -58,20 +64,23 @@
         }
       ],
       "groups": [
-        "read-only-group"
+        "research-llm",
+        "runai-researchers"
       ],
       "emailVerified": true,
       "attributes": {
-        "UID": "3030",
-        "GID": "6030"
+        "UID": "3103",
+        "GID": "6100",
+        "title": "Research Scientist",
+        "department": "Research"
       }
     },
     {
-      "email": "jacky.fox@acme.zzz",
-      "username": "jacky.fox",
+      "email": "priya.nair@acme.zzz",
+      "username": "priya.nair",
       "enabled": true,
-      "firstName": "Jacky",
-      "lastName": "Fox",
+      "firstName": "Priya",
+      "lastName": "Nair",
       "credentials": [
         {
           "type": "password",
@@ -80,20 +89,23 @@
         }
       ],
       "groups": [
-        "read-only-group"
+        "research-llm",
+        "runai-researchers"
       ],
       "emailVerified": true,
       "attributes": {
-        "UID": "3040",
-        "GID": "6040"
+        "UID": "3104",
+        "GID": "6100",
+        "title": "PhD Research Intern",
+        "department": "Research"
       }
     },
     {
-      "email": "blip.blop@acme.zzz",
-      "username": "blip.blop",
+      "email": "tomas.varga@acme.zzz",
+      "username": "tomas.varga",
       "enabled": true,
-      "firstName": "Blip",
-      "lastName": "Blop",
+      "firstName": "Tomas",
+      "lastName": "Varga",
       "credentials": [
         {
           "type": "password",
@@ -102,39 +114,612 @@
         }
       ],
       "groups": [
-        "read-only-group"
+        "research-vision",
+        "runai-researchers"
       ],
       "emailVerified": true,
       "attributes": {
-        "UID": "3050",
-        "GID": "6050"
+        "UID": "3201",
+        "GID": "6200",
+        "title": "Computer Vision Team Lead",
+        "department": "Research"
+      }
+    },
+    {
+      "email": "aisha.rahman@acme.zzz",
+      "username": "aisha.rahman",
+      "enabled": true,
+      "firstName": "Aisha",
+      "lastName": "Rahman",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "research-vision",
+        "runai-researchers"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3202",
+        "GID": "6200",
+        "title": "Research Scientist",
+        "department": "Research"
+      }
+    },
+    {
+      "email": "lucas.moreau@acme.zzz",
+      "username": "lucas.moreau",
+      "enabled": true,
+      "firstName": "Lucas",
+      "lastName": "Moreau",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "research-vision",
+        "runai-researchers"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3203",
+        "GID": "6200",
+        "title": "Research Engineer",
+        "department": "Research"
+      }
+    },
+    {
+      "email": "ivan.petrov@acme.zzz",
+      "username": "ivan.petrov",
+      "enabled": true,
+      "firstName": "Ivan",
+      "lastName": "Petrov",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "ml-platform",
+        "runai-admins"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3301",
+        "GID": "6300",
+        "title": "ML Platform Engineering Lead",
+        "department": "Engineering"
+      }
+    },
+    {
+      "email": "sara.lindqvist@acme.zzz",
+      "username": "sara.lindqvist",
+      "enabled": true,
+      "firstName": "Sara",
+      "lastName": "Lindqvist",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "ml-platform",
+        "runai-researchers"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3302",
+        "GID": "6300",
+        "title": "MLOps Engineer",
+        "department": "Engineering"
+      }
+    },
+    {
+      "email": "omar.haddad@acme.zzz",
+      "username": "omar.haddad",
+      "enabled": true,
+      "firstName": "Omar",
+      "lastName": "Haddad",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "ml-platform",
+        "runai-admins"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3303",
+        "GID": "6300",
+        "title": "Site Reliability Engineer",
+        "department": "Engineering"
+      }
+    },
+    {
+      "email": "nina.kovac@acme.zzz",
+      "username": "nina.kovac",
+      "enabled": true,
+      "firstName": "Nina",
+      "lastName": "Kovac",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "data-engineering",
+        "runai-researchers"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3401",
+        "GID": "6400",
+        "title": "Data Engineering Lead",
+        "department": "Engineering"
+      }
+    },
+    {
+      "email": "kofi.mensah@acme.zzz",
+      "username": "kofi.mensah",
+      "enabled": true,
+      "firstName": "Kofi",
+      "lastName": "Mensah",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "data-engineering",
+        "runai-researchers"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3402",
+        "GID": "6400",
+        "title": "Data Engineer",
+        "department": "Engineering"
+      }
+    },
+    {
+      "email": "hannah.weiss@acme.zzz",
+      "username": "hannah.weiss",
+      "enabled": true,
+      "firstName": "Hannah",
+      "lastName": "Weiss",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "data-engineering",
+        "runai-viewers"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3403",
+        "GID": "6400",
+        "title": "Data Annotation Specialist",
+        "department": "Engineering"
+      }
+    },
+    {
+      "email": "gregory.patel@acme.zzz",
+      "username": "gregory.patel",
+      "enabled": true,
+      "firstName": "Gregory",
+      "lastName": "Patel",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "it-infrastructure",
+        "runai-admins"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3501",
+        "GID": "6500",
+        "title": "IT Systems Administrator",
+        "department": "IT"
+      }
+    },
+    {
+      "email": "elena.costa@acme.zzz",
+      "username": "elena.costa",
+      "enabled": true,
+      "firstName": "Elena",
+      "lastName": "Costa",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "it-infrastructure",
+        "runai-admins"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3502",
+        "GID": "6500",
+        "title": "Identity and Access Administrator",
+        "department": "IT"
+      }
+    },
+    {
+      "email": "rachel.adler@acme.zzz",
+      "username": "rachel.adler",
+      "enabled": true,
+      "firstName": "Rachel",
+      "lastName": "Adler",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "finance-ops",
+        "runai-viewers"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3601",
+        "GID": "6600",
+        "title": "Finance Business Partner",
+        "department": "Finance and Operations"
+      }
+    },
+    {
+      "email": "marco.rossi@acme.zzz",
+      "username": "marco.rossi",
+      "enabled": true,
+      "firstName": "Marco",
+      "lastName": "Rossi",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "finance-ops",
+        "runai-viewers"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3602",
+        "GID": "6600",
+        "title": "Research Program Manager",
+        "department": "Finance and Operations"
+      }
+    },
+    {
+      "email": "yuki.tanaka@acme.zzz",
+      "username": "yuki.tanaka",
+      "enabled": true,
+      "firstName": "Yuki",
+      "lastName": "Tanaka",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "external-collaborators",
+        "runai-researchers"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3701",
+        "GID": "6700",
+        "title": "Visiting Researcher (university partner)",
+        "department": "External"
+      }
+    },
+    {
+      "email": "pedro.alvarez@acme.zzz",
+      "username": "pedro.alvarez",
+      "enabled": false,
+      "firstName": "Pedro",
+      "lastName": "Alvarez",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "external-collaborators",
+        "runai-viewers"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3702",
+        "GID": "6700",
+        "title": "Partner Research Intern (contract ended)",
+        "department": "External"
+      }
+    },
+    {
+      "email": "svc-training-pipeline@acme.zzz",
+      "username": "svc-training-pipeline",
+      "enabled": true,
+      "firstName": "Training Pipeline",
+      "lastName": "Service Account",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "service-accounts"
+      ],
+      "emailVerified": true,
+      "attributes": {
+        "UID": "3900",
+        "GID": "6900",
+        "title": "Automation account for scheduled training jobs",
+        "department": "Engineering"
       }
     }
   ],
   "groups": [
     {
-      "name": "admin-group",
+      "name": "research-llm",
       "attributes": {
         "GID": [
-          "6510"
-        ]
+          "6100"
+        ],
+        "kind": "team",
+        "description": "Language model research team"
       }
     },
     {
-      "name": "developer-group",
+      "name": "research-vision",
       "attributes": {
         "GID": [
-          "6520"
-        ]
+          "6200"
+        ],
+        "kind": "team",
+        "description": "Computer vision research team"
       }
     },
     {
-      "name": "read-only-group",
+      "name": "ml-platform",
       "attributes": {
         "GID": [
-          "6530"
-        ]
+          "6300"
+        ],
+        "kind": "team",
+        "description": "ML platform and infrastructure engineering"
+      }
+    },
+    {
+      "name": "data-engineering",
+      "attributes": {
+        "GID": [
+          "6400"
+        ],
+        "kind": "team",
+        "description": "Dataset pipelines, curation and annotation"
+      }
+    },
+    {
+      "name": "it-infrastructure",
+      "attributes": {
+        "GID": [
+          "6500"
+        ],
+        "kind": "team",
+        "description": "Corporate IT and identity administration"
+      }
+    },
+    {
+      "name": "finance-ops",
+      "attributes": {
+        "GID": [
+          "6600"
+        ],
+        "kind": "team",
+        "description": "Finance and research program management"
+      }
+    },
+    {
+      "name": "external-collaborators",
+      "attributes": {
+        "GID": [
+          "6700"
+        ],
+        "kind": "team",
+        "description": "University partners and contractors, time-boxed access"
+      }
+    },
+    {
+      "name": "service-accounts",
+      "attributes": {
+        "GID": [
+          "6900"
+        ],
+        "kind": "team",
+        "description": "Non-human accounts used by automation"
+      }
+    },
+    {
+      "name": "runai-admins",
+      "attributes": {
+        "GID": [
+          "7001"
+        ],
+        "kind": "entitlement",
+        "description": "Tenant-wide Run:AI administrators"
+      }
+    },
+    {
+      "name": "runai-department-admins",
+      "attributes": {
+        "GID": [
+          "7002"
+        ],
+        "kind": "entitlement",
+        "description": "Administrators of the research department and its projects"
+      }
+    },
+    {
+      "name": "runai-researchers",
+      "attributes": {
+        "GID": [
+          "7010"
+        ],
+        "kind": "entitlement",
+        "description": "Submits workloads; shared POSIX group for the datasets mount"
+      }
+    },
+    {
+      "name": "runai-viewers",
+      "attributes": {
+        "GID": [
+          "7020"
+        ],
+        "kind": "entitlement",
+        "description": "Read-only access to workloads, quota and cost reporting"
       }
     }
-  ]
+  ],
+  "runai": {
+    "projects": [
+      {
+        "name": "research-llm",
+        "description": "Language model research team",
+        "gpuDeserved": 8
+      },
+      {
+        "name": "research-vision",
+        "description": "Computer vision research team",
+        "gpuDeserved": 4
+      },
+      {
+        "name": "ml-platform",
+        "description": "Platform engineering, CI and scheduled pipelines",
+        "gpuDeserved": 2
+      },
+      {
+        "name": "data-engineering",
+        "description": "Dataset preparation and annotation jobs",
+        "gpuDeserved": 1
+      },
+      {
+        "name": "external-collab",
+        "description": "Sandbox for university partners and contractors",
+        "gpuDeserved": 1
+      }
+    ],
+    "accessRules": [
+      {
+        "group": "research-llm",
+        "role": [
+          "AI practitioner"
+        ],
+        "scopeType": "project",
+        "project": "research-llm"
+      },
+      {
+        "group": "research-vision",
+        "role": [
+          "AI practitioner"
+        ],
+        "scopeType": "project",
+        "project": "research-vision"
+      },
+      {
+        "group": "ml-platform",
+        "role": [
+          "AI practitioner"
+        ],
+        "scopeType": "project",
+        "project": "ml-platform"
+      },
+      {
+        "group": "service-accounts",
+        "role": [
+          "AI practitioner"
+        ],
+        "scopeType": "project",
+        "project": "ml-platform"
+      },
+      {
+        "group": "data-engineering",
+        "role": [
+          "AI practitioner"
+        ],
+        "scopeType": "project",
+        "project": "data-engineering"
+      },
+      {
+        "group": "external-collaborators",
+        "role": [
+          "AI practitioner"
+        ],
+        "scopeType": "project",
+        "project": "external-collab"
+      },
+      {
+        "group": "runai-admins",
+        "role": [
+          "System administrator"
+        ],
+        "scopeType": "tenant"
+      },
+      {
+        "group": "runai-department-admins",
+        "role": [
+          "Department administrator"
+        ],
+        "scopeType": "department"
+      },
+      {
+        "group": "runai-viewers",
+        "role": [
+          "Department viewer"
+        ],
+        "scopeType": "department"
+      }
+    ]
+  }
 }

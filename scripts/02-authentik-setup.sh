@@ -186,11 +186,14 @@ if [ -z "$AUTH_FLOW" ]; then
   exit 1
 fi
 
-# Providers gained a required invalidation_flow in recent releases; older
-# installs only ship the generic default-invalidation-flow.
-INVALIDATION_FLOW=$(flow_pk default-provider-invalidation-flow)
+# Providers gained a required invalidation_flow in recent releases.
+# default-provider-invalidation-flow ships with no stages: it ends the provider
+# session but leaves the authentik session cookie intact, so Keycloak re-brokers
+# the same user straight back in. default-invalidation-flow carries the
+# user_logout stage, which is what actually ends the SSO session.
+INVALIDATION_FLOW=$(flow_pk default-invalidation-flow)
 if [ -z "$INVALIDATION_FLOW" ]; then
-  INVALIDATION_FLOW=$(flow_pk default-invalidation-flow)
+  INVALIDATION_FLOW=$(flow_pk default-provider-invalidation-flow)
 fi
 
 SIGNING_KP=""
@@ -403,6 +406,10 @@ echo "[7/8] Creating OIDC and SAML providers..."
 RUNAI_URL="${RUNAI_CTRL_PLANE_URL%/}"
 # RUNAI_IDP_ALIAS_PLACEHOLDER is intentionally left in place: the control plane
 # generates the alias when the IDP is created, so 03-runai-setup.sh rewrites it.
+# On logout Keycloak expects the browser back at <broker endpoint>/logout_response,
+# and authentik only honours a post_logout_redirect_uri that is registered with
+# redirect_uri_type "logout". Without that entry authentik silently drops the
+# redirect, Keycloak never finishes its logout, and its session survives.
 BROKER_URI="$RUNAI_URL/auth/realms/runai/broker/RUNAI_IDP_ALIAS_PLACEHOLDER/endpoint"
 CLEAN_URL="${RUNAI_URL#*://}"
 SAML_SP_ENTITY_ID="runai-$CLEAN_URL/runai"
@@ -439,11 +446,14 @@ if [ -n "$OIDC_PROVIDER_PK" ]; then
   patch='{}'
   if has_resolved_alias "$CURRENT_URI"; then
     echo "  = OAuth2 provider 'Run:AI OIDC' keeps its resolved redirect URI"
+    TARGET_URI="$CURRENT_URI"
   else
     echo "  = OAuth2 provider 'Run:AI OIDC' exists; reconciling redirect URI"
-    patch=$(printf '%s\n' "$patch" | jq -c --arg u "$BROKER_URI" \
-      '.redirect_uris = [{matching_mode: "strict", url: $u}]')
+    TARGET_URI="$BROKER_URI"
   fi
+  patch=$(printf '%s\n' "$patch" | jq -c --arg u "$TARGET_URI" \
+    '.redirect_uris = [{matching_mode: "strict", url: $u, redirect_uri_type: "authorization"},
+                       {matching_mode: "strict", url: ($u + "/logout_response"), redirect_uri_type: "logout"}]')
   if [ "$(printf '%s\n' "$EXISTING" | jq -c '.grant_types // []')" = "[]" ]; then
     echo "  + enabling grant types on 'Run:AI OIDC'"
     patch=$(printf '%s\n' "$patch" | jq -c --argjson g "$OIDC_GRANT_TYPES" '.grant_types = $g')
@@ -470,7 +480,8 @@ else
       client_type: "confidential",
       client_id: $cid,
       grant_types: $grants,
-      redirect_uris: [{matching_mode: "strict", url: $uri}],
+      redirect_uris: [{matching_mode: "strict", url: $uri, redirect_uri_type: "authorization"},
+                      {matching_mode: "strict", url: ($uri + "/logout_response"), redirect_uri_type: "logout"}],
       property_mappings: $maps,
       signing_key: $kp,
       include_claims_in_id_token: true,

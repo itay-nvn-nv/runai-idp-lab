@@ -282,7 +282,8 @@ echo "Broker redirect URI: $IDP_REDIRECT_URI"
 if [ "$RUNAI_IDP_TYPE" = "OIDC" ]; then
   echo "Updating OAuth2 provider $OIDC_PROVIDER_PK ..."
   PATCH_BODY=$(jq -n --arg u "$IDP_REDIRECT_URI" \
-    '{redirect_uris: [{matching_mode: "strict", url: $u}]}')
+    '{redirect_uris: [{matching_mode: "strict", url: $u, redirect_uri_type: "authorization"},
+                      {matching_mode: "strict", url: ($u + "/logout_response"), redirect_uri_type: "logout"}]}')
   HTTP_CODE=$(api_code PATCH "/providers/oauth2/$OIDC_PROVIDER_PK/" "$PATCH_BODY")
   if ! ok_code "$HTTP_CODE"; then
     PATCH_BODY=$(jq -n --arg u "$IDP_REDIRECT_URI" '{redirect_uris: $u}')

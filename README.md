@@ -32,6 +32,8 @@ Integrate replaces the host with the real URL, then `03-runai-setup.sh` fills in
 - A StorageClass for PostgreSQL (persistence is disabled if none exists)
 - Outbound access from that cluster to the Run:AI control plane **only when you run integrate**
 - The Run:AI control plane must be able to reach the authentik public URL (OIDC discovery / SAML metadata)
+- A Run:AI cluster already connected to that control plane, since integrate reads the department and cluster id from it
+- Run:AI self-hosted 2.26 or 3.0 (verified against control plane 3.0.21)
 
 ## 1) Deploy authentik
 
@@ -225,17 +227,17 @@ These are regular users, not authentik administrators; they can sign in to Run:A
 
 `integrate.sh` reads the `runai` section of `realm.json` and creates one project per team, then binds groups to roles:
 
-| Group | Run:AI role | Scope | Role id on 2.26 |
-|--|--|--|--|
-| `research-llm` | AI practitioner | project `research-llm` (8 GPU deserved) | 21 |
-| `research-vision` | AI practitioner | project `research-vision` (4 GPU) | 21 |
-| `ml-platform` | AI practitioner | project `ml-platform` (2 GPU) | 21 |
-| `service-accounts` | AI practitioner | project `ml-platform` | 21 |
-| `data-engineering` | AI practitioner | project `data-engineering` (1 GPU) | 21 |
-| `external-collaborators` | AI practitioner | project `external-collab` (1 GPU) | 21 |
-| `runai-admins` | System administrator | tenant | 11 |
-| `runai-department-admins` | Department administrator | department | 24 |
-| `runai-viewers` | Department viewer | department | 17 |
+| Group | Run:AI role | Scope | Role id on 2.26 | Role id on 3.0 |
+|--|--|--|--|--|
+| `research-llm` | AI practitioner | project `research-llm` (8 GPU deserved) | 21 | 20 |
+| `research-vision` | AI practitioner | project `research-vision` (4 GPU) | 21 | 20 |
+| `ml-platform` | AI practitioner | project `ml-platform` (2 GPU) | 21 | 20 |
+| `service-accounts` | AI practitioner | project `ml-platform` | 21 | 20 |
+| `data-engineering` | AI practitioner | project `data-engineering` (1 GPU) | 21 | 20 |
+| `external-collaborators` | AI practitioner | project `external-collab` (1 GPU) | 21 | 20 |
+| `runai-admins` | System administrator | tenant | 11 | 11 |
+| `runai-department-admins` | Department administrator | department | 24 | 23 |
+| `runai-viewers` | Department viewer | department | 17 | 16 |
 
 A Run:AI access rule is a (subject, role, scope) triple, so a project-scoped role has to be bound to the group that defines the project's membership — which is why the team groups, not `runai-researchers`, carry the practitioner rules. `runai-researchers` has no rule of its own on purpose: it exists as the entitlement marker IT manages, and its GID rides along in `SUPPLEMENTARYGROUPS` as the shared group for a datasets mount. That asymmetry is deliberate; not every directory group has to map to an access rule.
 
@@ -243,9 +245,13 @@ A Run:AI access rule is a (subject, role, scope) triple, so a project-scoped rol
 
 #### Role resolution
 
-Role ids are database identities the control plane hands out while seeding its predefined roles, not constants, so `03-runai-setup.sh` resolves them by name from `/api/v1/authorization/roles` on every run. The id column above is what a 2.26 tenant happens to produce; do not rely on it. Each rule may list several candidate names so a rename between releases does not break the seed.
+Role ids are database identities the control plane hands out while seeding its predefined roles, not constants, so `03-runai-setup.sh` resolves them by name on every run. The two id columns above are what a 2.26 and a 3.0 tenant happen to produce, and three of the four moved between those releases; do not rely on either. Each rule may list several candidate names so a rename between releases does not break the seed.
 
-**No legacy roles are used.** The control plane still serves its deprecated roles — `Research manager`, `L1 researcher`, `L2 researcher`, `ML engineer`, `Environment administrator`, `Credentials administrator`, `Data source administrator`, `Compute resource administrator`, `Template administrator`, `Data volume administrator`, and whichever role it has renamed to `… (Legacy)` — and they answer the roles API like any other, so a seed could bind one by accident. `role_id_for` filters them out, which means asking for a deprecated role resolves to nothing and the rule is skipped rather than silently applied.
+The roles endpoint is versioned per release: **3.0 serves it at `/api/v2/authorization/roles` and returns 404 on v1**, while 2.26 and earlier only serve `/api/v1/authorization/roles`. The script asks for v2 first and falls back to v1, so the same seed covers both. Everything else it calls — tokens, `idps`, `org-unit/projects`, `org-unit/departments` and `authorization/access-rules` — is still v1 on 3.0.
+
+Every list endpoint pages at 50 entries by default and rejects a `limit` above 500, so the reads that have to see the whole collection ask for 500. A read that answers non-2xx yields nothing instead of feeding an HTML error page to `jq`, which is what once made a moved endpoint look like an empty role list.
+
+**No legacy roles are used.** The control plane still serves its deprecated roles — `Research manager`, `L1 researcher`, `L2 researcher`, `ML engineer`, `Environment administrator`, `Credentials administrator`, `Data source administrator`, `Compute resource administrator`, `Template administrator`, `Data volume administrator`, and whichever role it has renamed to `… (Legacy)` — and they answer the roles API like any other, so a seed could bind one by accident. `role_id_for` filters them out, which means asking for a deprecated role resolves to nothing and the rule is skipped rather than silently applied. From 3.0 the API also marks these with a `deprecated` flag, which is honoured alongside the name list.
 
 A rule whose role or scope cannot be resolved is skipped with a warning, and the script fails outright if that happened to every rule — an IDP with no authorised users is worth stopping for. The tenant id, which no endpoint returns on its own, is read back from the control plane's own tenant-scoped admin rule.
 

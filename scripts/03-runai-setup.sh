@@ -61,10 +61,25 @@ ok_code() {
 # JSON is piped into jq with printf, never echo: role descriptions arrive with
 # "\n" in them, and the echo of a POSIX shell (macOS /bin/sh, dash, busybox)
 # expands those into real newlines, which makes the document invalid.
+# A non-2xx answer prints a diagnostic on stderr and nothing on stdout, rather
+# than letting an HTML error page reach jq as if it were the payload. That is
+# how a moved endpoint used to surface as "returned no roles" instead of 404.
 runai_get() {
-  curl -s --connect-timeout 10 --max-time 60 "$RUNAI_CTRL_PLANE_URL$1" \
+  _body=$(mktemp)
+  _code=$(curl -s --connect-timeout 10 --max-time 60 -o "$_body" -w '%{http_code}' \
+    "$RUNAI_CTRL_PLANE_URL$1" \
     -H 'accept: application/json, text/plain, */*' \
-    -H "authorization: Bearer $RUNAI_TOKEN"
+    -H "authorization: Bearer $RUNAI_TOKEN")
+  if ok_code "$_code"; then
+    cat "$_body"
+    rm -f "$_body"
+    return 0
+  fi
+  echo "  ! GET $1 returned HTTP $_code" >&2
+  head -c 200 "$_body" >&2
+  echo >&2
+  rm -f "$_body"
+  return 1
 }
 
 runai_post() {
@@ -77,10 +92,14 @@ runai_post() {
 
 # List endpoints answer either with a bare array or with the array wrapped in an
 # envelope, and the key differs per endpoint and per release.
+# Empty input counts as an empty list: runai_get prints nothing when the request
+# failed, and a caller testing the length must see 0 rather than an empty string.
 flatten_list() {
-  jq -c 'if type == "array" then .
-         else (.projects // .accessRules // .rules // .roles // .data // []) end' 2>/dev/null \
-    || echo '[]'
+  _list=$(jq -c 'if type == "array" then .
+                 else (.projects // .accessRules // .rules // .roles // .data // []) end' 2>/dev/null) \
+    || _list=""
+  [ -n "$_list" ] || _list='[]'
+  printf '%s\n' "$_list"
 }
 
 # Step 1: Authenticate with Run:AI
@@ -314,7 +333,7 @@ echo ""
 echo "[4/5] Creating projects from $SEED ..."
 
 echo "Fetching cluster and department information..."
-CLUSTER_DATA=$(runai_get /api/v1/org-unit/departments)
+CLUSTER_DATA=$(runai_get /api/v1/org-unit/departments || true)
 
 CLUSTER_UUID=$(printf '%s\n' "$CLUSTER_DATA" | jq -r '.departments[0].clusterId')
 DEPARTMENT_ID=$(printf '%s\n' "$CLUSTER_DATA" | jq -r '.departments[0].id')
@@ -334,7 +353,8 @@ if [ ! -s /tmp/seed_projects ]; then
   exit 1
 fi
 
-EXISTING_PROJECTS=$(runai_get /api/v1/org-unit/projects | flatten_list)
+# Every list endpoint defaults to 50 entries and rejects a limit above 500.
+EXISTING_PROJECTS=$(runai_get '/api/v1/org-unit/projects?limit=500' | flatten_list)
 
 # name -> id, so the access rules below can resolve a project scope without
 # asking the control plane again.
@@ -390,18 +410,35 @@ done < /tmp/seed_projects
 echo ""
 echo "[5/5] Creating access rules from $SEED ..."
 
-ROLES=$(runai_get /api/v1/authorization/roles | flatten_list)
-if [ "$(printf '%s\n' "$ROLES" | jq -r 'length')" = "0" ]; then
-  echo "ERROR: /api/v1/authorization/roles returned no roles; cannot resolve any role id"
+# The roles API is v2 from control plane 3.0 onwards and answers 404 on v1
+# there, while 2.26 and earlier serve v1 only. Try both so one seed covers both.
+# The list is paginated with a default limit of 50, which a tenant that has
+# added custom roles can exceed.
+ROLES_API=""
+for path in /api/v2/authorization/roles /api/v1/authorization/roles; do
+  # Probing, so the 404 the wrong version answers with is expected, not a fault.
+  ROLES=$(runai_get "$path?limit=500" 2>/dev/null | flatten_list)
+  if [ "$(printf '%s\n' "$ROLES" | jq -r 'length')" != "0" ]; then
+    ROLES_API="$path"
+    break
+  fi
+done
+
+if [ -z "$ROLES_API" ]; then
+  echo "ERROR: neither /api/v2/authorization/roles nor /api/v1/authorization/roles"
+  echo "       returned any roles; cannot resolve any role id"
   exit 1
 fi
+echo "Roles resolved from $ROLES_API"
 
-EXISTING_RULES=$(runai_get /api/v1/authorization/access-rules | flatten_list)
+EXISTING_RULES=$(runai_get '/api/v1/authorization/access-rules?limit=500' | flatten_list)
 
 # The roles the control plane still serves but has deprecated. They answer to
 # /authorization/roles like any other, so nothing stops a seed from binding one;
 # this list is what makes that impossible. From the 2.26 control plane's own
-# legacy set (control-plane/authorization/.../static-legacy-roles).
+# legacy set (control-plane/authorization/.../static-legacy-roles). 3.0 marks
+# them with a "deprecated" field as well, which role_id_for honours; the list
+# stays for the releases that do not send it.
 DEPRECATED_ROLES='["research manager","l1 researcher","l2 researcher","ml engineer",
                    "environment administrator","credentials administrator",
                    "data source administrator","compute resource administrator",
@@ -415,7 +452,9 @@ DEPRECATED_ROLES='["research manager","l1 researcher","l2 researcher","ml engine
 role_id_for() {
   printf '%s\n' "$ROLES" | jq -r --argjson names "$1" --argjson legacy "$DEPRECATED_ROLES" '
     ($names | map(ascii_downcase)) as $want
-    | [.[]? | select((.name // "") | test("\\(Legacy\\)"; "i") | not)
+    | [.[]? | select((.deprecated // false) | not)
+            | select((.effectiveEnabled // true))
+            | select((.name // "") | test("\\(Legacy\\)"; "i") | not)
             | ((.name // "") | ascii_downcase) as $n
             | select($legacy | index($n) | not)
             | select($want | index($n)) | .id]

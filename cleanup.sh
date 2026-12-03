@@ -137,7 +137,8 @@ delete_runai_resources() {
 
     print_info "Deleting access rules for the seeded groups..."
     local existing_rules rule_ids http_code
-    existing_rules=$(curl -s --connect-timeout 10 --max-time 30 "$RUNAI_CTRL_PLANE_URL/api/v1/authorization/access-rules" \
+    # Listing defaults to 50 entries, which would leave the rest behind.
+    existing_rules=$(curl -s --connect-timeout 10 --max-time 30 "$RUNAI_CTRL_PLANE_URL/api/v1/authorization/access-rules?limit=500" \
         -H "authorization: Bearer $runai_token" \
         | jq -c 'if type == "array" then . else (.accessRules // .rules // .data // []) end')
 
@@ -162,7 +163,7 @@ delete_runai_resources() {
     fi
 
     local existing_projects project_id project_name
-    existing_projects=$(curl -s --connect-timeout 10 --max-time 30 "$RUNAI_CTRL_PLANE_URL/api/v1/org-unit/projects" \
+    existing_projects=$(curl -s --connect-timeout 10 --max-time 30 "$RUNAI_CTRL_PLANE_URL/api/v1/org-unit/projects?limit=500" \
         -H "authorization: Bearer $runai_token" \
         | jq -c 'if type == "array" then . else (.projects // .data // []) end')
 

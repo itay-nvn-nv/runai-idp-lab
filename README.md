@@ -33,7 +33,7 @@ Integrate replaces the host with the real URL, then `03-runai-setup.sh` fills in
 - Outbound access from that cluster to the Run:AI control plane **only when you run integrate**
 - The Run:AI control plane must be able to reach the authentik public URL (OIDC discovery / SAML metadata)
 - A Run:AI cluster already connected to that control plane, since integrate reads the department and cluster id from it
-- Run:AI self-hosted 2.26 or 3.0 (verified against control plane 3.0.21)
+- Run:AI self-hosted 2.26 or 3.0 — the scripts adapt to either, see [2.26 vs 3.0](#226-vs-30)
 
 ## 1) Deploy authentik
 
@@ -122,6 +122,26 @@ AUTHENTIK_URL_PATH=/authentik \
 That sets `AUTHENTIK_WEB__PATH`, so authentik expects the prefix on **every** request including in-cluster health checks, and the HTTPRoute matches the prefix ahead of the control plane's catch-all `/` route. The instance base URL stays scheme-and-host only — authentik appends the path itself and rejects a base URL that carries one.
 
 ## 2) Optional: integrate a remote Run:AI control plane
+
+### 2.26 vs 3.0
+
+Deploying authentik is version-agnostic — `deploy.sh` never calls Run:AI. The differences below are confined to `integrate.sh` and `cleanup.sh`, which do, and the scripts absorb them on their own: nothing has to be configured per version.
+
+| | 2.26 and earlier | 3.0 |
+|--|--|--|
+| Roles list | `GET /api/v1/authorization/roles` | `GET /api/v2/authorization/roles` — **v1 answers 404** |
+| Deprecated roles | matched by name only | also flagged per role with `deprecated` / `effectiveEnabled` |
+| `AI practitioner` id | 21 | 20 |
+| `Department administrator` id | 24 | 23 |
+| `Department viewer` id | 17 | 16 |
+| `System administrator` id | 11 | 11 |
+| `token`, `idps`, `org-unit/*`, `access-rules` | v1 | v1, unchanged |
+
+Only the roles list moved. `03-runai-setup.sh` asks v2 first and falls back to v1, and resolves every role id by name, so one seed covers both releases — see [Role resolution](#role-resolution).
+
+The 3.0 column is verified against control plane 3.0.21 and the [v3.0 REST API reference](https://docs.nvidia.com/run-ai/self-hosted/reference/rest-api/endpoints/authentication-and-authorization/roles); the 2.26 column is what this repo was originally built and tested against. NVIDIA publishes machine-readable docs for 3.0 only, so a 2.26 tenant is the authority for its own column.
+
+### Running it
 
 Run this against the **same kube context** as deploy (so the script can read the API token). Integration runs **on this machine** by default, because it must reach both the authentik URL and the Run:AI control plane. Kind / env-in-a-click clusters often cannot open TCP to a different Run:AI ELB.
 
@@ -247,11 +267,18 @@ A Run:AI access rule is a (subject, role, scope) triple, so a project-scoped rol
 
 Role ids are database identities the control plane hands out while seeding its predefined roles, not constants, so `03-runai-setup.sh` resolves them by name on every run. The two id columns above are what a 2.26 and a 3.0 tenant happen to produce, and three of the four moved between those releases; do not rely on either. Each rule may list several candidate names so a rename between releases does not break the seed.
 
-The roles endpoint is versioned per release: **3.0 serves it at `/api/v2/authorization/roles` and returns 404 on v1**, while 2.26 and earlier only serve `/api/v1/authorization/roles`. The script asks for v2 first and falls back to v1, so the same seed covers both. Everything else it calls — tokens, `idps`, `org-unit/projects`, `org-unit/departments` and `authorization/access-rules` — is still v1 on 3.0.
+Which endpoint serves that list is itself version-dependent — see [2.26 vs 3.0](#226-vs-30). The script tries v2, falls back to v1, and prints which one answered.
 
-Every list endpoint pages at 50 entries by default and rejects a `limit` above 500, so the reads that have to see the whole collection ask for 500. A read that answers non-2xx yields nothing instead of feeding an HTML error page to `jq`, which is what once made a moved endpoint look like an empty role list.
+On 3.0 every list endpoint pages at 50 entries by default and rejects a `limit` above 500, so the reads that have to see the whole collection ask for 500. The same parameter goes to 2.26, where it has not been measured.
 
-**No legacy roles are used.** The control plane still serves its deprecated roles — `Research manager`, `L1 researcher`, `L2 researcher`, `ML engineer`, `Environment administrator`, `Credentials administrator`, `Data source administrator`, `Compute resource administrator`, `Template administrator`, `Data volume administrator`, and whichever role it has renamed to `… (Legacy)` — and they answer the roles API like any other, so a seed could bind one by accident. `role_id_for` filters them out, which means asking for a deprecated role resolves to nothing and the rule is skipped rather than silently applied. From 3.0 the API also marks these with a `deprecated` flag, which is honoured alongside the name list.
+None of that is taken on trust. A read that answers non-2xx yields nothing and names the status, and so does a 2xx whose body is not JSON — which is how a control plane answers a path it does not serve: 200 and the web console's HTML rather than a 404. Handing that page to `jq` is what once made the moved roles endpoint look like an empty role list instead of a version mismatch, so a refused `limit`, a path that moves again, or a tenant that genuinely has no roles now each report themselves.
+
+**No legacy roles are used.** The control plane still serves its deprecated roles — `Research manager`, `L1 researcher`, `L2 researcher`, `ML engineer`, `Environment administrator`, `Credentials administrator`, `Data source administrator`, `Compute resource administrator`, `Template administrator`, `Data volume administrator`, and whichever role it has renamed to `… (Legacy)` — and they answer the roles API like any other, so a seed could bind one by accident. `role_id_for` filters them out, which means asking for a deprecated role resolves to nothing and the rule is skipped rather than silently applied.
+
+How they are recognised differs by release, and both ways are applied at once:
+
+- **2.26** sends nothing to distinguish them, so the names above are the only signal — hence the hardcoded list, taken from that control plane's own `static-legacy-roles`.
+- **3.0** marks each one with `deprecated: true` and exposes `effectiveEnabled`, so a role deprecated after this was written is still caught. A 3.0.21 tenant flags exactly the ten names above, and adds an eleventh, `Department administrator (Legacy)`, which the `… (Legacy)` pattern already covered.
 
 A rule whose role or scope cannot be resolved is skipped with a warning, and the script fails outright if that happened to every rule — an IDP with no authorised users is worth stopping for. The tenant id, which no endpoint returns on its own, is read back from the control plane's own tenant-scoped admin rule.
 

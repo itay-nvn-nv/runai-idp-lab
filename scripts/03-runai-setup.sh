@@ -70,16 +70,25 @@ runai_get() {
     "$RUNAI_CTRL_PLANE_URL$1" \
     -H 'accept: application/json, text/plain, */*' \
     -H "authorization: Bearer $RUNAI_TOKEN")
-  if ok_code "$_code"; then
-    cat "$_body"
+  if ! ok_code "$_code"; then
+    echo "  ! GET $1 returned HTTP $_code" >&2
+    head -c 200 "$_body" >&2
+    echo >&2
     rm -f "$_body"
-    return 0
+    return 1
   fi
-  echo "  ! GET $1 returned HTTP $_code" >&2
-  head -c 200 "$_body" >&2
-  echo >&2
+  # A path this release does not serve can still answer 200 with the web
+  # console's HTML instead of 404, so a 2xx that is not JSON is a failure too.
+  if [ -s "$_body" ] && ! jq empty "$_body" >/dev/null 2>&1; then
+    echo "  ! GET $1 answered HTTP $_code but not JSON; this release may not serve it" >&2
+    head -c 200 "$_body" >&2
+    echo >&2
+    rm -f "$_body"
+    return 1
+  fi
+  cat "$_body"
   rm -f "$_body"
-  return 1
+  return 0
 }
 
 runai_post() {
@@ -415,9 +424,11 @@ echo "[5/5] Creating access rules from $SEED ..."
 # The list is paginated with a default limit of 50, which a tenant that has
 # added custom roles can exceed.
 ROLES_API=""
+ROLES_PROBE_LOG=$(mktemp)
 for path in /api/v2/authorization/roles /api/v1/authorization/roles; do
-  # Probing, so the 404 the wrong version answers with is expected, not a fault.
-  ROLES=$(runai_get "$path?limit=500" 2>/dev/null | flatten_list)
+  # Probing: the 404 the wrong version answers with is expected here, so the
+  # diagnostics are held back and only shown if no version works at all.
+  ROLES=$(runai_get "$path?limit=500" 2>>"$ROLES_PROBE_LOG" | flatten_list)
   if [ "$(printf '%s\n' "$ROLES" | jq -r 'length')" != "0" ]; then
     ROLES_API="$path"
     break
@@ -427,8 +438,11 @@ done
 if [ -z "$ROLES_API" ]; then
   echo "ERROR: neither /api/v2/authorization/roles nor /api/v1/authorization/roles"
   echo "       returned any roles; cannot resolve any role id"
+  cat "$ROLES_PROBE_LOG"
+  rm -f "$ROLES_PROBE_LOG"
   exit 1
 fi
+rm -f "$ROLES_PROBE_LOG"
 echo "Roles resolved from $ROLES_API"
 
 EXISTING_RULES=$(runai_get '/api/v1/authorization/access-rules?limit=500' | flatten_list)

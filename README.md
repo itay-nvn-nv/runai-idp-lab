@@ -345,6 +345,8 @@ Remove Run:AI objects only (authentik stays):
 
 That deletes every IDP registered on the control plane, every project named in `realm.json`, and every access rule held by a seeded group, then resets the stored control-plane URL to the placeholder. Provider redirect URIs are left pointing at the old alias; the next integrate rewrites them.
 
+Cleanup reads those three lists with the same checks the seed uses, so a control plane it cannot reach, or an endpoint a later release has moved, is reported and the run ends by saying the teardown is incomplete. Without that, an unreadable list and an empty one look identical, and cleanup would claim success while leaving objects behind.
+
 Destroy the Helm release and namespace (and Run:AI objects if integrated):
 
 ```bash

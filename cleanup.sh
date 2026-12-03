@@ -94,11 +94,48 @@ load_runai_from_secret() {
     print_success "Will clean Run:AI resources at $RUNAI_CTRL_PLANE_URL"
 }
 
+# Reads a Run:AI list endpoint and applies $3 to the body. A non-2xx answer, or
+# a 2xx whose body is not JSON — which is how a control plane answers a path it
+# does not serve, 200 and the web console's HTML rather than a 404 — is reported
+# and counted, so an endpoint that moves in a later release cannot read as
+# nothing left to delete. Prints an empty list in that case so teardown carries
+# on with the objects it can see.
+runai_api_list() {
+    local token="$1" path="$2" filter="$3"
+    local body code
+    body=$(mktemp)
+    # curl itself fails on a refused connection or a timeout, which must not
+    # abort a teardown under set -e; 000 then falls through to the report below.
+    code=$(curl -s --connect-timeout 10 --max-time 30 -o "$body" -w '%{http_code}' \
+        "$RUNAI_CTRL_PLANE_URL$path" \
+        -H 'accept: application/json, text/plain, */*' \
+        -H "authorization: Bearer $token") || code="000"
+
+    if [ "$code" != "200" ]; then
+        print_warning "GET $path returned HTTP $code; cannot tell what is there" >&2
+        rm -f "$body"
+        echo '[]'
+        return 1
+    fi
+
+    if [ -s "$body" ] && ! jq empty "$body" >/dev/null 2>&1; then
+        print_warning "GET $path answered HTTP $code but not JSON; this release may not serve it" >&2
+        rm -f "$body"
+        echo '[]'
+        return 1
+    fi
+
+    jq -c "$filter" "$body"
+    rm -f "$body"
+}
+
 delete_runai_resources() {
     if [ "$SKIP_RUNAI" = true ]; then
         print_warning "Skipping Run:AI resource cleanup"
         return 0
     fi
+
+    local list_failed=0
 
     if ! command_exists curl; then
         print_warning "curl is not installed; skipping Run:AI API cleanup"
@@ -138,9 +175,8 @@ delete_runai_resources() {
     print_info "Deleting access rules for the seeded groups..."
     local existing_rules rule_ids http_code
     # Listing defaults to 50 entries, which would leave the rest behind.
-    existing_rules=$(curl -s --connect-timeout 10 --max-time 30 "$RUNAI_CTRL_PLANE_URL/api/v1/authorization/access-rules?limit=500" \
-        -H "authorization: Bearer $runai_token" \
-        | jq -c 'if type == "array" then . else (.accessRules // .rules // .data // []) end')
+    existing_rules=$(runai_api_list "$runai_token" '/api/v1/authorization/access-rules?limit=500' \
+        'if type == "array" then . else (.accessRules // .rules // .data // []) end') || list_failed=1
 
     rule_ids=$(echo "$existing_rules" | jq -r --argjson subjects "$seeded_groups" \
         '.[]? | select(.subjectType == "group") | select(.subjectId as $s | $subjects | index($s)) | .id')
@@ -163,9 +199,8 @@ delete_runai_resources() {
     fi
 
     local existing_projects project_id project_name
-    existing_projects=$(curl -s --connect-timeout 10 --max-time 30 "$RUNAI_CTRL_PLANE_URL/api/v1/org-unit/projects?limit=500" \
-        -H "authorization: Bearer $runai_token" \
-        | jq -c 'if type == "array" then . else (.projects // .data // []) end')
+    existing_projects=$(runai_api_list "$runai_token" '/api/v1/org-unit/projects?limit=500' \
+        'if type == "array" then . else (.projects // .data // []) end') || list_failed=1
 
     while IFS= read -r project_name; do
         [ -n "$project_name" ] || continue
@@ -187,10 +222,10 @@ delete_runai_resources() {
 
     print_info "Deleting IDP configuration..."
     local idp_list idp_aliases http_code
-    idp_list=$(curl -s --connect-timeout 10 --max-time 30 "$RUNAI_CTRL_PLANE_URL/api/v1/idps" \
-        -H "authorization: Bearer $runai_token")
     # Run:AI only serves one IDP at a time, but delete every one that is
     # registered so switching between OIDC and SAML starts from a clean slate.
+    idp_list=$(runai_api_list "$runai_token" '/api/v1/idps' \
+        'if type == "array" then . else (.idps // .data // []) end') || list_failed=1
     idp_aliases=$(echo "$idp_list" | jq -r '.[]?.alias // empty' 2>/dev/null)
 
     if [ -n "$idp_aliases" ]; then
@@ -207,6 +242,12 @@ delete_runai_resources() {
         done <<< "$idp_aliases"
     else
         print_info "No IDP found"
+    fi
+
+    if [ "$list_failed" -ne 0 ]; then
+        print_error "Run:AI cleanup is incomplete: an endpoint above could not be read,"
+        print_error "so objects of that kind may still exist on the control plane."
+        print_info "Check them in the UI, or re-run once the control plane is reachable."
     fi
 }
 

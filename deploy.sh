@@ -144,6 +144,14 @@ collect_settings() {
 
     NAMESPACE="${AUTHENTIK_NAMESPACE:-$DEFAULT_NAMESPACE}"
 
+    local found_tls=""
+    CTRL_PLANE_HOST="$(detect_runai_ctrl_plane_host || true)"
+    if [ -n "$CTRL_PLANE_HOST" ] && [ -z "$AUTHENTIK_HOSTNAME" ]; then
+        AUTHENTIK_HOSTNAME="authentik.${CTRL_PLANE_HOST}"
+        print_success "Found a Run:AI control plane on this cluster at $CTRL_PLANE_HOST"
+        print_info "Using $AUTHENTIK_HOSTNAME, a sibling of its hostname (set AUTHENTIK_HOSTNAME to override)"
+    fi
+
     prompt_if_empty AUTHENTIK_HOSTNAME "authentik hostname (e.g. authentik.example.com): "
     AUTHENTIK_HOSTNAME="$(strip_host "$AUTHENTIK_HOSTNAME")"
     if [ -z "$AUTHENTIK_HOSTNAME" ]; then
@@ -191,6 +199,13 @@ collect_settings() {
     elif [ "$EXPOSE_MODE" = "loadbalancer" ]; then
         TLS_MODE="none"
         print_warning "LoadBalancer mode serves HTTP only. Set AUTHENTIK_SKIP_TLS=true to silence this."
+    elif [ -z "$AUTHENTIK_TLS_MODE" ] &&
+         found_tls="$(detect_tls_secret_for_host "$AUTHENTIK_HOSTNAME")" &&
+         [ -n "$found_tls" ]; then
+        TLS_MODE="existing"
+        AUTHENTIK_TLS_SECRET_NAMESPACE="${found_tls%%/*}"
+        TLS_SECRET_NAME="${found_tls##*/}"
+        print_success "Reusing the certificate this cluster already serves for $AUTHENTIK_HOSTNAME ($found_tls)"
     elif [ -t 0 ] && [ -z "$AUTHENTIK_TLS_MODE" ]; then
         echo ""
         print_info "TLS for the authentik Ingress:"
@@ -659,8 +674,13 @@ display_summary() {
     print_seeded_directory
     echo ""
     print_info "This instance is independent of any Run:AI control plane."
-    print_info "When you have a control plane URL, attach it with:"
-    echo "  ./integrate.sh"
+    if [ -n "$CTRL_PLANE_HOST" ]; then
+        print_info "The control plane on this cluster is picked up automatically:"
+        echo "  ./integrate.sh"
+    else
+        print_info "When you have a control plane URL, attach it with:"
+        echo "  ./integrate.sh"
+    fi
     echo ""
 }
 

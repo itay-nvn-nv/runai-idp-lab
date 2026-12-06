@@ -13,6 +13,8 @@ DEFAULT_NAMESPACE="${AUTHENTIK_NAMESPACE:-authentik}"
 DEFAULT_ADMIN_EMAIL="${AUTHENTIK_ADMIN_EMAIL:-admin@acme.zzz}"
 DEFAULT_RUNAI_ADMIN_USERNAME="test@run.ai"
 DEFAULT_RUNAI_ADMIN_PASSWORD="Abcd!234"
+# Both providers are seeded; this picks which one is attached to the tenant.
+DEFAULT_RUNAI_IDP_TYPE="OIDC"
 JOB_IMAGE="${JOB_IMAGE:-wbitt/network-multitool}"
 HELM_RELEASE="${AUTHENTIK_HELM_RELEASE:-authentik}"
 AUTHENTIK_CHART="${AUTHENTIK_CHART:-authentik}"
@@ -331,6 +333,34 @@ detect_expose_mode() {
     else
         echo "none"
     fi
+}
+
+# A self-hosted Run:AI puts its control plane behind one ingress in
+# runai-backend. On an env-in-a-click the authentik cluster *is* that cluster,
+# so the control-plane URL, the hostname to sit beside, and the certificate to
+# reuse are all readable from here instead of being asked for. Wildcard hosts
+# are skipped: the backend ingress carries the real one.
+detect_runai_ctrl_plane_host() {
+    kubectl -n "${RUNAI_BACKEND_NAMESPACE:-runai-backend}" get ingress -o json 2>/dev/null \
+        | jq -r '[.items[]?.spec.rules[]?.host // empty
+                  | select(startswith("*") | not)]
+                 | first // empty'
+}
+
+# Finds a certificate the cluster already serves for this hostname, exactly or
+# through a wildcard. Reusing it is what makes a co-located deploy work on the
+# first run: a self-signed certificate deploys just as cleanly and then fails
+# at OIDC discovery, because the control plane has no reason to trust it.
+detect_tls_secret_for_host() {
+    local host="$1"
+    kubectl get ingress -A -o json 2>/dev/null \
+        | jq -r --arg h "$host" --arg w "*.${host#*.}" '
+            [.items[]?
+             | .metadata.namespace as $ns
+             | .spec.tls[]?
+             | select([.hosts[]?] | any(. == $h or . == $w))
+             | "\($ns)/\(.secretName)"]
+            | first // empty'
 }
 
 has_default_storage_class() {

@@ -78,6 +78,16 @@ verify_standalone_install() {
 get_runai_settings() {
     print_section "Run:AI Control Plane"
 
+    if [ -z "$RUNAI_CTRL_PLANE_URL" ]; then
+        local host
+        host="$(detect_runai_ctrl_plane_host || true)"
+        if [ -n "$host" ]; then
+            RUNAI_CTRL_PLANE_URL="https://${host}"
+            print_success "Found a Run:AI control plane on this cluster: $RUNAI_CTRL_PLANE_URL"
+            print_info "Set RUNAI_CTRL_PLANE_URL to point somewhere else"
+        fi
+    fi
+
     prompt_if_empty RUNAI_CTRL_PLANE_URL "Run:AI control plane URL (e.g. https://runai.example.com): "
     RUNAI_CTRL_PLANE_URL="${RUNAI_CTRL_PLANE_URL%/}"
     case "$RUNAI_CTRL_PLANE_URL" in
@@ -93,31 +103,23 @@ get_runai_settings() {
         exit 1
     fi
 
-    prompt_if_empty RUNAI_ADMIN_USERNAME "Run:AI admin username [${DEFAULT_RUNAI_ADMIN_USERNAME}]: " "$DEFAULT_RUNAI_ADMIN_USERNAME"
-    prompt_if_empty RUNAI_ADMIN_PASSWORD "Run:AI admin password [${DEFAULT_RUNAI_ADMIN_PASSWORD}]: " "$DEFAULT_RUNAI_ADMIN_PASSWORD" true
+    # The lab credentials every env-in-a-click tenant ships with. Asking for
+    # them only to be told "just press enter" is the prompt that makes an
+    # otherwise unattended run need a keyboard.
+    if [ -z "$RUNAI_ADMIN_USERNAME" ]; then
+        RUNAI_ADMIN_USERNAME="$DEFAULT_RUNAI_ADMIN_USERNAME"
+        print_info "Signing in as $RUNAI_ADMIN_USERNAME (set RUNAI_ADMIN_USERNAME / RUNAI_ADMIN_PASSWORD to override)"
+    fi
+    RUNAI_ADMIN_PASSWORD="${RUNAI_ADMIN_PASSWORD:-$DEFAULT_RUNAI_ADMIN_PASSWORD}"
 
-    if [ -n "$RUNAI_IDP_TYPE" ]; then
-        if [ "$RUNAI_IDP_TYPE" != "OIDC" ] && [ "$RUNAI_IDP_TYPE" != "SAML" ]; then
-            print_error "Invalid RUNAI_IDP_TYPE: $RUNAI_IDP_TYPE (must be 'OIDC' or 'SAML')"
-            exit 1
-        fi
-        print_info "RUNAI_IDP_TYPE already set to: $RUNAI_IDP_TYPE"
-    elif [ -t 0 ]; then
-        print_info "Please select the IDP type:"
-        echo "  1) OIDC"
-        echo "  2) SAML"
-        echo ""
-        while true; do
-            local choice
-            read -r -p "Enter your choice (1 or 2): " choice
-            case $choice in
-                1) RUNAI_IDP_TYPE="OIDC"; break ;;
-                2) RUNAI_IDP_TYPE="SAML"; break ;;
-                *) print_error "Invalid choice. Please enter 1 or 2." ;;
-            esac
-        done
-    else
-        print_error "RUNAI_IDP_TYPE is required in non-interactive mode (OIDC or SAML)"
+    # Both providers already exist over the same user base, and Run:AI serves
+    # one at a time, so this only decides which is attached. OIDC is the one
+    # Run:AI's own docs lead with; SAML is a deliberate RUNAI_IDP_TYPE away.
+    if [ -z "$RUNAI_IDP_TYPE" ]; then
+        RUNAI_IDP_TYPE="$DEFAULT_RUNAI_IDP_TYPE"
+        print_info "No RUNAI_IDP_TYPE set; attaching $RUNAI_IDP_TYPE (set RUNAI_IDP_TYPE=SAML for the other)"
+    elif [ "$RUNAI_IDP_TYPE" != "OIDC" ] && [ "$RUNAI_IDP_TYPE" != "SAML" ]; then
+        print_error "Invalid RUNAI_IDP_TYPE: $RUNAI_IDP_TYPE (must be 'OIDC' or 'SAML')"
         exit 1
     fi
 

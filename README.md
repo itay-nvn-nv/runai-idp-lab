@@ -1,184 +1,52 @@
 # runai-idp-lab
 
-Turnkey identity provider for Run:AI, built on [authentik](https://goauthentik.io). Deploys an isolated IDP on a Kubernetes cluster, seeded with ready-to-use users and groups, and attaches it to a Run:AI control plane as an OIDC or SAML identity provider.
-
-It can run indefinitely on its own; attaching a control plane is a separate, optional step. Users and groups come from [`realm.json`](realm.json); the providers and claim mappings are built against authentik's API.
+Turnkey SSO for a self-hosted Run:AI. Deploys [authentik](https://goauthentik.io) as an identity provider, seeds it with a realistic directory of users and groups, and attaches it to your control plane as OIDC — along with the Run:AI projects and access rules those groups imply.
 
 > Lab and demo tooling. Every seeded user has the password `123456`.
 
+## Quick start
+
+Point `kubectl` at the cluster running your Run:AI control plane, then:
+
+```bash
+./deploy.sh
+./integrate.sh
+```
+
+No arguments and no prompts. Both scripts read what they need from the cluster: the control-plane hostname off the Ingress in `runai-backend`, authentik's own hostname as `authentik.` in front of it, the TLS certificate already serving that domain, the ingress class, and the storage class. Each prints what it chose and the variable that overrides it.
+
+You need:
+
+- `kubectl`, `helm` 3 and `jq` on this machine
+- Run:AI self-hosted 2.26 or 3.0, with a cluster already connected to it — integrate reads the cluster and department id from the control plane
+- Wildcard DNS on the control-plane domain, so `authentik.<domain>` resolves to the same ingress
+- This machine able to reach both the control plane and the authentik URL, and the control plane able to reach the authentik URL for OIDC discovery
+
+If authentik has to live on a **different** cluster from the control plane, see [Separate clusters](#separate-clusters).
+
 ## What you get
 
-1. **`deploy.sh`** — Helm release `authentik` (server + worker + PostgreSQL, fronted by an Ingress, a Gateway API HTTPRoute, or a LoadBalancer), a bootstrap admin with an API token, and the users and groups seeded with **placeholder** control-plane URLs.
-2. **`integrate.sh`** *(optional)* — given a Run:AI control plane URL, reconcile the providers, create the IDP connector, and create the projects and group access rules listed in `realm.json`.
-3. **`cleanup.sh`** — remove the integration only, or the whole install.
-
-Both an OIDC and a SAML provider are created, sitting side by side over the same user base. Only one is attached to Run:AI at a time; `RUNAI_IDP_TYPE` picks which.
-
-Placeholder URLs are required at deploy time because the real control plane URL and the IDP alias are not known yet. The seed uses:
-
-```
-https://runai-ctrl-plane.placeholder.invalid/auth/realms/runai/broker/RUNAI_IDP_ALIAS_PLACEHOLDER/endpoint
-```
-
-Integrate replaces the host with the real URL, then `03-runai-setup.sh` fills in the alias the control plane generates.
-
-## Prerequisites
-
-- `kubectl` pointed at the **authentik** cluster
-- `helm` 3
-- `jq`
-- `openssl` (only for the self-signed TLS option)
-- An Ingress controller, a Gateway API gateway, **or** a cloud LoadBalancer (detected automatically; see [Exposure](#exposure))
-- A StorageClass for PostgreSQL (persistence is disabled if none exists)
-- Outbound access from that cluster to the Run:AI control plane **only when you run integrate**
-- The Run:AI control plane must be able to reach the authentik public URL (OIDC discovery / SAML metadata)
-- A Run:AI cluster already connected to that control plane, since integrate reads the department and cluster id from it
-- Run:AI self-hosted 2.26 or 3.0 — the scripts adapt to either, see [2.26 vs 3.0](#226-vs-30)
-
-## 1) Deploy authentik
-
-```bash
-./deploy.sh
-```
-
-You will be asked for a hostname (for example `authentik.example.com`). DNS or `/etc/hosts` must resolve it to the Ingress / LoadBalancer.
-
-Non-interactive example:
-
-```bash
-AUTHENTIK_HOSTNAME=authentik.example.com \
-AUTHENTIK_TLS_SECRET=my-tls \
-INGRESS_CLASS=nginx \
-./deploy.sh
-```
-
-Useful environment variables:
-
-| Variable | Meaning |
-|--|--|
-| `AUTHENTIK_HOSTNAME` | Public hostname (required in non-interactive mode) |
-| `AUTHENTIK_NAMESPACE` | Namespace (default `authentik`) |
-| `AUTHENTIK_ADMIN_EMAIL` | Bootstrap admin email (default `admin@acme.zzz`) |
-| `AUTHENTIK_ADMIN_PASSWORD` | Bootstrap admin password (default: generated) |
-| `AUTHENTIK_BOOTSTRAP_TOKEN` | API token used by the scripts (default: generated) |
-| `AUTHENTIK_TLS_SECRET` | Existing `kubernetes.io/tls` secret |
-| `AUTHENTIK_TLS_SECRET_NAMESPACE` | Copy that secret from another namespace |
-| `AUTHENTIK_TLS_MODE` | `existing`, `selfsigned`, or `none` |
-| `AUTHENTIK_SKIP_TLS` | Set to skip TLS (HTTP) |
-| `EXPOSE_MODE` | `ingress`, `gateway`, or `loadbalancer` (default: detected) |
-| `INGRESS_CLASS` | IngressClass name (default: detected) |
-| `GATEWAY_NAME` | Gateway to attach the HTTPRoute to (default: detected when unambiguous) |
-| `GATEWAY_NAMESPACE` | Namespace of that gateway |
-| `AUTHENTIK_URL_PATH` | Serve authentik under a path prefix instead of at the root |
-| `AUTHENTIK_STORAGE_CLASS` | PostgreSQL PVC class |
-| `AUTHENTIK_USE_EMPTYDIR` | Disable the PostgreSQL PVC |
-| `AUTHENTIK_CHART_REPO` | Chart repo (default `https://charts.goauthentik.io`) |
-| `AUTHENTIK_CHART_VERSION` | Chart version (default `2026.8.6`) |
-| `AUTHENTIK_HELM_RELEASE` | Helm release name (default `authentik`) |
-| `OIDC_CLIENT_ID` | OAuth2 client id (default `lab-oidc-client`) |
-| `RUNAI_SCOPE_NAME` | Scope carrying the Run:AI claims (default `runai`) |
-| `AUTHENTIK_FORCE` | Skip confirmation prompts where applicable |
-
-The admin password and API token are generated on first deploy and **reused** on subsequent runs, because PostgreSQL keeps the password it was initialised with and changing `secret_key` invalidates sessions. Read them back with:
+authentik at `https://authentik.<your-domain>/`, admin console at `/if/admin/`. Deploy prints the generated `akadmin` password; read it back any time with:
 
 ```bash
 kubectl -n authentik get secret authentik-admin \
   -o jsonpath='{.data.AUTHENTIK_BOOTSTRAP_PASSWORD}' | base64 -d
 ```
 
-TLS:
+On the Run:AI side: an OIDC identity provider, five projects, and nine access rules. The Run:AI login page gains an SSO button; sign in through it as any seeded user.
 
-- Prefer a real certificate the remote Run:AI control plane will trust.
-- Self-signed is generated locally with `openssl` and stored as a TLS secret. Unlike the Bitnami Keycloak chart, the authentik chart has no self-signed helper. OIDC/SAML from Run:AI will fail until that certificate is trusted on the control plane.
-- LoadBalancer mode is HTTP only (no Ingress terminator).
+Four logins worth knowing, every password `123456`:
 
-When it finishes, authentik is up with users, groups, mappings, and both providers, and **no** Run:AI connection. Admin console: `https://<hostname>/if/admin/` (`akadmin` / generated password).
-
-## Exposure
-
-How traffic reaches authentik is worked out from the cluster, so `EXPOSE_MODE` is usually unnecessary:
-
-| What the cluster has | What you get |
+| Email | Sees |
 |--|--|
-| An IngressClass and no gateway | `ingress` — the chart's Ingress |
-| A Gateway API gateway and no IngressClass | `gateway` — an HTTPRoute attached to that gateway |
-| Both | You are asked; non-interactive runs take `ingress` |
-| Neither | `loadbalancer` (HTTP only) |
+| `gregory.patel@acme.zzz` | System administrator, tenant-wide |
+| `maya.rosen@acme.zzz` | Department administrator, plus her team's project |
+| `wei.chen@acme.zzz` | One project, as a practitioner |
+| `rachel.adler@acme.zzz` | Read-only across the department |
 
-Setting `EXPOSE_MODE` explicitly always wins. The detection treats "a gateway and no IngressClass at all" as the gateway signal because a cluster can keep IngressClass-less leftover Ingress objects from a controller that no longer exists, and those would otherwise look like a working ingress.
+Both an OIDC and a SAML provider are created over the same user base. Run:AI serves one at a time and OIDC is attached by default; see [SAML instead of OIDC](#saml-instead-of-oidc).
 
-In gateway mode the gateway is found automatically when the cluster has exactly one; otherwise set `GATEWAY_NAME` and `GATEWAY_NAMESPACE`. The gateway terminates TLS with its own certificate, so no TLS secret is created. Deploy warns if no listener sets `allowedRoutes` to accept routes from other namespaces, since the HTTPRoute lives in the authentik namespace and would be rejected.
-
-### Sharing a hostname with the control plane
-
-If the only publicly trusted certificate belongs to the control-plane hostname, authentik can live under a path on it instead of getting its own subdomain:
-
-```bash
-AUTHENTIK_HOSTNAME=runai.example.com \
-AUTHENTIK_URL_PATH=/authentik \
-./deploy.sh
-```
-
-That sets `AUTHENTIK_WEB__PATH`, so authentik expects the prefix on **every** request including in-cluster health checks, and the HTTPRoute matches the prefix ahead of the control plane's catch-all `/` route. The instance base URL stays scheme-and-host only — authentik appends the path itself and rejects a base URL that carries one.
-
-## 2) Optional: integrate a remote Run:AI control plane
-
-### 2.26 vs 3.0
-
-Deploying authentik is version-agnostic — `deploy.sh` never calls Run:AI. The differences below are confined to `integrate.sh` and `cleanup.sh`, which do, and the scripts absorb them on their own: nothing has to be configured per version.
-
-| | 2.26 and earlier | 3.0 |
-|--|--|--|
-| Roles list | `GET /api/v1/authorization/roles` | `GET /api/v2/authorization/roles` — **v1 answers 404** |
-| Deprecated roles | matched by name only | also flagged per role with `deprecated` / `effectiveEnabled` |
-| `AI practitioner` id | 21 | 20 |
-| `Department administrator` id | 24 | 23 |
-| `Department viewer` id | 17 | 16 |
-| `System administrator` id | 11 | 11 |
-| `token`, `idps`, `org-unit/*`, `access-rules` | v1 | v1, unchanged |
-
-Only the roles list moved. `03-runai-setup.sh` asks v2 first and falls back to v1, and resolves every role id by name, so one seed covers both releases — see [Role resolution](#role-resolution).
-
-The 3.0 column is verified against control plane 3.0.21 and the [v3.0 REST API reference](https://docs.nvidia.com/run-ai/self-hosted/reference/rest-api/endpoints/authentication-and-authorization/roles); the 2.26 column is what this repo was originally built and tested against. NVIDIA publishes machine-readable docs for 3.0 only, so a 2.26 tenant is the authority for its own column.
-
-### Running it
-
-Run this against the **same kube context** as deploy (so the script can read the API token). Integration runs **on this machine** by default, because it must reach both the authentik URL and the Run:AI control plane. Kind / env-in-a-click clusters often cannot open TCP to a different Run:AI ELB.
-
-```bash
-./integrate.sh
-```
-
-Non-interactive:
-
-```bash
-RUNAI_CTRL_PLANE_URL=https://runai.example.com \
-RUNAI_IDP_TYPE=OIDC \
-./integrate.sh
-```
-
-Control-plane login defaults to `test@run.ai` / `Abcd!234` (override with `RUNAI_ADMIN_USERNAME` / `RUNAI_ADMIN_PASSWORD`). `RUNAI_IDP_TYPE` is `OIDC` or `SAML`.
-
-Run:AI serves one IDP at a time. Switching protocol means removing the current one first, otherwise integrate stops rather than wiring the provider to the other protocol's broker alias:
-
-```bash
-./cleanup.sh --integration-only
-RUNAI_IDP_TYPE=SAML ./integrate.sh
-```
-
-To run the in-cluster Job instead (only if that cluster can egress to the control plane):
-
-```bash
-INTEGRATE_MODE=in-cluster ./integrate.sh
-```
-
-The job:
-
-1. Checks authentik and Run:AI are reachable
-2. Re-runs `02-authentik-setup.sh`, which is create-or-reconcile: existing objects get their redirect URI / ACS URL / audience rewritten to the real control plane URL
-3. Reuses `03-runai-setup.sh` to create the IDP, rewrite the provider redirect URI with the generated alias, and create the projects and access rules from the `runai` section of `realm.json`
-
-## Seeded users and groups
+## The seeded directory
 
 From [`realm.json`](realm.json). Edit that file before deploying, or manage users in the admin UI afterwards.
 
@@ -191,9 +59,7 @@ Every user belongs to one org group and (except the service account) one entitle
 
 ### Users
 
-Sign in with the email below; every password is `123456`.
-
-The last column is what each person can do in Run:AI, which follows entirely from their groups: the org group carries `AI practitioner` on that team's project, and the entitlement group carries the tenant- or department-scoped role. `runai-researchers` has no rule of its own, so for its members the org group is the whole story. Which project each team maps to, and the scope of each role, is in [Projects and access rules](#projects-and-access-rules).
+Sign in with the email below. The last column follows entirely from the groups: the org group carries `AI practitioner` on that team's project, and the entitlement group carries the tenant- or department-scoped role.
 
 | Email | Name | Title | Org group | Entitlement group | UID | GID | Run:AI role |
 |--|--|--|--|--|--|--|--|
@@ -245,83 +111,146 @@ These are regular users, not authentik administrators; they can sign in to Run:A
 
 ### Projects and access rules
 
-`integrate.sh` reads the `runai` section of `realm.json` and creates one project per team, then binds groups to roles:
+`integrate.sh` reads the `runai` section of `realm.json`, creates one project per team, then binds groups to roles:
 
-| Group | Run:AI role | Scope | Role id on 2.26 | Role id on 3.0 |
-|--|--|--|--|--|
-| `research-llm` | AI practitioner | project `research-llm` (8 GPU deserved) | 21 | 20 |
-| `research-vision` | AI practitioner | project `research-vision` (4 GPU) | 21 | 20 |
-| `ml-platform` | AI practitioner | project `ml-platform` (2 GPU) | 21 | 20 |
-| `service-accounts` | AI practitioner | project `ml-platform` | 21 | 20 |
-| `data-engineering` | AI practitioner | project `data-engineering` (1 GPU) | 21 | 20 |
-| `external-collaborators` | AI practitioner | project `external-collab` (1 GPU) | 21 | 20 |
-| `runai-admins` | System administrator | tenant | 11 | 11 |
-| `runai-department-admins` | Department administrator | department | 24 | 23 |
-| `runai-viewers` | Department viewer | department | 17 | 16 |
+| Group | Run:AI role | Scope |
+|--|--|--|
+| `research-llm` | AI practitioner | project `research-llm` (8 GPU deserved) |
+| `research-vision` | AI practitioner | project `research-vision` (4 GPU) |
+| `ml-platform` | AI practitioner | project `ml-platform` (2 GPU) |
+| `service-accounts` | AI practitioner | project `ml-platform` |
+| `data-engineering` | AI practitioner | project `data-engineering` (1 GPU) |
+| `external-collaborators` | AI practitioner | project `external-collab` (1 GPU) |
+| `runai-admins` | System administrator | tenant |
+| `runai-department-admins` | Department administrator | department |
+| `runai-viewers` | Department viewer | department |
 
-A Run:AI access rule is a (subject, role, scope) triple, so a project-scoped role has to be bound to the group that defines the project's membership — which is why the team groups, not `runai-researchers`, carry the practitioner rules. `runai-researchers` has no rule of its own on purpose: it exists as the entitlement marker IT manages, and its GID rides along in `SUPPLEMENTARYGROUPS` as the shared group for a datasets mount. That asymmetry is deliberate; not every directory group has to map to an access rule.
+A Run:AI access rule is a (subject, role, scope) triple, so a project-scoped role has to be bound to the group that defines the project's membership — which is why the team groups, not `runai-researchers`, carry the practitioner rules. `runai-researchers` has no rule of its own on purpose: it exists as the entitlement marker IT manages, and its GID rides along in `SUPPLEMENTARYGROUPS` as the shared group for a datasets mount. Not every directory group has to map to an access rule.
 
 `Department viewer` rather than `Viewer` for the read-only group: the two differ only in that `Viewer` adds node, node pool and network topology visibility, which finance and program management have no reason to see.
 
-#### Role resolution
+Role ids are database identities the control plane hands out while seeding its predefined roles, not constants, and three of the four moved between 2.26 and 3.0. They are resolved by name on every run, with several candidate names per rule so a rename does not break the seed. Deprecated roles are filtered out, so a seed can never bind `L1 researcher` or anything else Run:AI has since retired. A rule whose role or scope cannot be resolved is skipped with a warning, and the run fails outright if that happened to every rule — an IDP with no authorised users is worth stopping for.
 
-Role ids are database identities the control plane hands out while seeding its predefined roles, not constants, so `03-runai-setup.sh` resolves them by name on every run. The two id columns above are what a 2.26 and a 3.0 tenant happen to produce, and three of the four moved between those releases; do not rely on either. Each rule may list several candidate names so a rename between releases does not break the seed.
+## Re-running
 
-Which endpoint serves that list is itself version-dependent — see [2.26 vs 3.0](#226-vs-30). The script tries v2, falls back to v1, and prints which one answered.
+Both scripts are create-or-reconcile, so running them again is the normal way to apply a change:
 
-On 3.0 every list endpoint pages at 50 entries by default and rejects a `limit` above 500, so the reads that have to see the whole collection ask for 500. The same parameter goes to 2.26, where it has not been measured.
+- Edit `realm.json` and re-run to add users, groups, projects or rules. Existing objects are left alone, so anything you changed in the admin UI survives.
+- Objects are created with plain API calls rather than a blueprint, so everything stays editable in the UI and nothing re-applies over manual edits.
+- A re-run of `deploy.sh` after integrating keeps the live SSO connection: it recognises the broker alias the control plane generated and leaves the redirect URI pointing at it.
+- The admin password and API token are generated once and reused, because PostgreSQL keeps the password it was initialised with and changing `secret_key` invalidates sessions.
 
-None of that is taken on trust. A read that answers non-2xx yields nothing and names the status, and so does a 2xx whose body is not JSON — which is how a control plane answers a path it does not serve: 200 and the web console's HTML rather than a 404. Handing that page to `jq` is what once made the moved roles endpoint look like an empty role list instead of a version mismatch, so a refused `limit`, a path that moves again, or a tenant that genuinely has no roles now each report themselves.
+## Cleanup
 
-**No legacy roles are used.** The control plane still serves its deprecated roles — `Research manager`, `L1 researcher`, `L2 researcher`, `ML engineer`, `Environment administrator`, `Credentials administrator`, `Data source administrator`, `Compute resource administrator`, `Template administrator`, `Data volume administrator`, and whichever role it has renamed to `… (Legacy)` — and they answer the roles API like any other, so a seed could bind one by accident. `role_id_for` filters them out, which means asking for a deprecated role resolves to nothing and the rule is skipped rather than silently applied.
+Remove the Run:AI objects and leave authentik running:
 
-How they are recognised differs by release, and both ways are applied at once:
-
-- **2.26** sends nothing to distinguish them, so the names above are the only signal — hence the hardcoded list, taken from that control plane's own `static-legacy-roles`.
-- **3.0** marks each one with `deprecated: true` and exposes `effectiveEnabled`, so a role deprecated after this was written is still caught. A 3.0.21 tenant flags exactly the ten names above, and adds an eleventh, `Department administrator (Legacy)`, which the `… (Legacy)` pattern already covered.
-
-A rule whose role or scope cannot be resolved is skipped with a warning, and the script fails outright if that happened to every rule — an IDP with no authorised users is worth stopping for. The tenant id, which no endpoint returns on its own, is read back from the control plane's own tenant-scoped admin rule.
-
-To change the shape of the organisation, edit `realm.json` and re-run. New users and groups are created on the next seed; existing ones are left alone so edits made in the admin UI survive.
-
-## CLI v1 Support (Optional)
-
-env-in-a-click self-hosted clusters come pre-packaged with OIDC flags in the kube-apiserver deployment:
-
-```
-    - --oidc-client-id=runai
-    - --oidc-issuer-url=https://my-runai-ctrl-plane.com/auth/realms/runai
-    - --oidc-username-prefix=-
+```bash
+./cleanup.sh --integration-only
 ```
 
-But if you want to use CLI v1 with the SSO users, you need to add OIDC group flags as well:
+That deletes every IDP registered on the control plane, every project named in `realm.json`, and every access rule held by a seeded group, then resets the stored control-plane URL to a placeholder. If a list cannot be read, the run says the teardown is incomplete rather than reporting success — an unreadable list and an empty one otherwise look identical.
 
+Destroy everything, Helm release and namespace included:
+
+```bash
+./cleanup.sh
 ```
-    - --oidc-groups-claim=groups
-    - --oidc-username-claim=email
+
+Type `yes` to confirm, or set `AUTHENTIK_FORCE=1`.
+
+---
+
+# Reference
+
+## Environment variables
+
+Everything below is detected or defaulted; set one only to override.
+
+### Deploy
+
+| Variable | Meaning |
+|--|--|
+| `AUTHENTIK_HOSTNAME` | Public hostname (default: `authentik.` + the control-plane domain) |
+| `AUTHENTIK_NAMESPACE` | Namespace (default `authentik`) |
+| `AUTHENTIK_ADMIN_EMAIL` | Bootstrap admin email (default `admin@acme.zzz`) |
+| `AUTHENTIK_ADMIN_PASSWORD` | Bootstrap admin password (default: generated) |
+| `AUTHENTIK_BOOTSTRAP_TOKEN` | API token used by the scripts (default: generated) |
+| `AUTHENTIK_TLS_SECRET` | Existing `kubernetes.io/tls` secret (default: a certificate the cluster already serves for the hostname) |
+| `AUTHENTIK_TLS_SECRET_NAMESPACE` | Copy that secret from another namespace |
+| `AUTHENTIK_TLS_MODE` | `existing`, `selfsigned`, or `none` |
+| `AUTHENTIK_SKIP_TLS` | Set to skip TLS (HTTP) |
+| `EXPOSE_MODE` | `ingress`, `gateway`, or `loadbalancer` (default: detected) |
+| `INGRESS_CLASS` | IngressClass name (default: detected) |
+| `GATEWAY_NAME` / `GATEWAY_NAMESPACE` | Gateway to attach the HTTPRoute to (default: detected when unambiguous) |
+| `AUTHENTIK_URL_PATH` | Serve authentik under a path prefix instead of at the root |
+| `AUTHENTIK_STORAGE_CLASS` | PostgreSQL PVC class |
+| `AUTHENTIK_USE_EMPTYDIR` | Disable the PostgreSQL PVC |
+| `AUTHENTIK_CHART_REPO` / `AUTHENTIK_CHART_VERSION` | Chart source (default `https://charts.goauthentik.io`, `2026.8.6`) |
+| `AUTHENTIK_HELM_RELEASE` | Helm release name (default `authentik`) |
+| `OIDC_CLIENT_ID` | OAuth2 client id (default `lab-oidc-client`) |
+| `RUNAI_SCOPE_NAME` | Scope carrying the Run:AI claims (default `runai`) |
+| `AUTHENTIK_FORCE` | Skip confirmation prompts |
+
+### Integrate
+
+| Variable | Meaning |
+|--|--|
+| `RUNAI_CTRL_PLANE_URL` | Control plane (default: `https://` + the host on the `runai-backend` Ingress) |
+| `RUNAI_BACKEND_NAMESPACE` | Where to look for that Ingress (default `runai-backend`) |
+| `RUNAI_IDP_TYPE` | `OIDC` or `SAML` (default `OIDC`) |
+| `RUNAI_ADMIN_USERNAME` / `RUNAI_ADMIN_PASSWORD` | Control-plane login (default `test@run.ai` / `Abcd!234`) |
+| `INTEGRATE_MODE` | `local` (default) or `in-cluster` |
+
+## Separate clusters
+
+When authentik is not on the control-plane cluster there is nothing to detect, so name both ends:
+
+```bash
+AUTHENTIK_HOSTNAME=authentik.example.com AUTHENTIK_TLS_SECRET=my-tls ./deploy.sh
+RUNAI_CTRL_PLANE_URL=https://runai.example.com ./integrate.sh
 ```
 
-**CLI v2 works regardless, as it authenticates with ctrl plane.**
+Run integrate against the **same kube context** as deploy, so it can read the API token. It runs on your machine by default because it has to reach both ends; `INTEGRATE_MODE=in-cluster` moves it into a Job, which only works if that cluster can egress to the control plane.
 
-## Coming from the old Keycloak setup
+Without a certificate that already covers the hostname, deploy falls back to a self-signed one generated with `openssl`. Deploy still succeeds, which makes this the one default that looks healthy and fails later: OIDC discovery from Run:AI will not work until that certificate is trusted on the control plane. Prefer a real certificate, or [share the control plane's hostname](#sharing-a-hostname-with-the-control-plane).
 
-This repo previously shipped two Keycloak paths: one that deployed its own Keycloak, and one that configured a realm inside the Keycloak bundled with Run:AI. Both are gone. If you are used to the Keycloak admin console, the concepts map like this:
+## Exposure
 
-| Keycloak | authentik | Where in the UI |
-|--|--|--|
-| Realm `mock-idp` | *(no equivalent)* — one flat instance | — |
-| Client | Application + Provider (split in two) | Applications → Applications / Providers |
-| Protocol mapper | Property Mapping | Customisation → Property Mappings |
-| User attributes `UID` / `GID` | Attributes (YAML on the user) | Directory → Users → Attributes |
-| Group attribute `GID` | Attributes on the group | Directory → Groups |
-| Authentication flows | Flows & Stages | Flows & Stages |
-| Admin REST API | `/api/v3` | System → API Browser |
+How traffic reaches authentik is worked out from the cluster, so `EXPOSE_MODE` is rarely needed:
 
-Objects are created with plain API calls rather than a blueprint, so everything stays editable in the admin UI and nothing re-applies over manual changes. Re-running `deploy.sh` or `integrate.sh` only touches the control-plane URLs; it will not revert users, groups, or mappings you edited by hand.
+| What the cluster has | What you get |
+|--|--|
+| An IngressClass and no gateway | `ingress` — the chart's Ingress |
+| A Gateway API gateway and no IngressClass | `gateway` — an HTTPRoute attached to that gateway |
+| Both | You are asked; non-interactive runs take `ingress` |
+| Neither | `loadbalancer` (HTTP only) |
 
-### Claims
+"A gateway and no IngressClass at all" is the gateway signal because a cluster can keep IngressClass-less leftover Ingress objects from a controller that no longer exists, and those would otherwise look like a working ingress.
 
-All Run:AI claims come from a single scope mapping named **Run:AI Claims** bound to the `runai` scope:
+In gateway mode the gateway is found automatically when the cluster has exactly one; otherwise set `GATEWAY_NAME` and `GATEWAY_NAMESPACE`. The gateway terminates TLS with its own certificate, so no TLS secret is created, and deploy warns if no listener accepts routes from other namespaces.
+
+### Sharing a hostname with the control plane
+
+If the only publicly trusted certificate belongs to the control-plane hostname, authentik can live under a path on it instead of getting its own subdomain:
+
+```bash
+AUTHENTIK_HOSTNAME=runai.example.com AUTHENTIK_URL_PATH=/authentik ./deploy.sh
+```
+
+That sets `AUTHENTIK_WEB__PATH`, so authentik expects the prefix on **every** request including in-cluster health checks, and the route matches the prefix ahead of the control plane's catch-all `/`. The instance base URL stays scheme-and-host only — authentik appends the path itself and rejects a base URL that carries one.
+
+## SAML instead of OIDC
+
+Run:AI serves one IDP at a time, so switching protocol means removing the current one first. Otherwise integrate stops rather than wiring the provider to the other protocol's broker alias:
+
+```bash
+./cleanup.sh --integration-only
+RUNAI_IDP_TYPE=SAML ./integrate.sh
+```
+
+## Claims
+
+All Run:AI claims come from one scope mapping, **Run:AI Claims**, bound to the `runai` scope:
 
 | Claim | Source |
 |--|--|
@@ -331,39 +260,27 @@ All Run:AI claims come from a single scope mapping named **Run:AI Claims** bound
 | `SUPPLEMENTARYGROUPS` | `GID` attribute of each of the user's groups |
 | `email` | `user.email` |
 
-Because the mapping lives on a custom scope, `integrate.sh` asks the control plane for `openid profile email runai`. If you rename the scope, set `RUNAI_SCOPE_NAME` so both sides agree.
+Because the mapping lives on a custom scope, integrate asks the control plane for `openid profile email runai`. If you rename the scope, set `RUNAI_SCOPE_NAME` so both sides agree.
 
-`SUPPLEMENTARYGROUPS` is populated here. The old Keycloak realm told Run:AI to read that claim but never emitted it; delete the line from the mapping expression in the UI if you want the previous behaviour back.
+The `email` scope is served by a second mapping, **Run:AI Email**, in place of authentik's shipped one. The shipped mapping hardcodes `email_verified: false`, Keycloak copies that onto the brokered user, and the oauth2-proxy in front of a workload then rejects the token with `email in id_token isn't verified` — a 500 on the workload URL that the browser renders as a "403 — permissions" page, while the Run:AI UI and CLI keep working. Keycloak's `trustEmail` does not help: it means "trust the IdP's claim", and only forces `true` when the claim is absent.
 
-## Cleanup
+Keycloak imports brokered users once (`syncMode: IMPORT`), so anyone who logged in before this fix keeps `email_verified = false` no matter what authentik sends afterwards. Flip the flag on those users in the control plane's Keycloak, or delete them there so the next login re-imports them.
 
-Remove Run:AI objects only (authentik stays):
+## Coming from Keycloak
 
-```bash
-./cleanup.sh --integration-only
-```
+Run:AI's own docs and support answer SSO questions in Keycloak terms. The concepts map like this:
 
-That deletes every IDP registered on the control plane, every project named in `realm.json`, and every access rule held by a seeded group, then resets the stored control-plane URL to the placeholder. Provider redirect URIs are left pointing at the old alias; the next integrate rewrites them.
+| Keycloak | authentik | Where in the UI |
+|--|--|--|
+| Realm | *(no equivalent)* — one flat instance | — |
+| Client | Application + Provider (split in two) | Applications → Applications / Providers |
+| Protocol mapper | Property Mapping | Customisation → Property Mappings |
+| User attributes `UID` / `GID` | Attributes (YAML on the user) | Directory → Users → Attributes |
+| Group attribute `GID` | Attributes on the group | Directory → Groups |
+| Authentication flows | Flows & Stages | Flows & Stages |
+| Admin REST API | `/api/v3` | System → API Browser |
 
-Cleanup reads those three lists with the same checks the seed uses, so a control plane it cannot reach, or an endpoint a later release has moved, is reported and the run ends by saying the teardown is incomplete. Without that, an unreadable list and an empty one look identical, and cleanup would claim success while leaving objects behind.
-
-Destroy the Helm release and namespace (and Run:AI objects if integrated):
-
-```bash
-./cleanup.sh
-```
-
-In gateway mode the HTTPRoute is deleted before the namespace, so the gateway stops advertising the hostname immediately instead of answering for a backend that is shutting down. Nothing is created outside the namespace apart from that route, so there is nothing else to collect.
-
-Type `yes` to confirm, or set `AUTHENTIK_FORCE=1`.
-
-## Differences worth knowing
-
-- **No realms.** Users, groups, and providers are global to the instance. For a single IDP with a single user base this costs nothing; for several isolated mock IDPs, deploy more than one release.
-- **The admin is an instance superuser.** There is no realm-scoped admin, so `akadmin` has full control. The password is generated rather than `admin`/`admin` for that reason.
-- **Two deployments, not one.** A worker pod runs alongside the server; it owns background tasks. Recent authentik versions no longer need Redis, so the datastore is PostgreSQL alone.
-- **An external IDP is always deployed.** Unlike the old bundled-Keycloak path, there is no zero-deployment option: authentik, its database, and a route into the cluster are required. A control-plane cluster that cannot expose a hostname cannot host this.
-- **Run:AI's docs assume Keycloak.** Anything you escalate to Run:AI support about SSO will be answered in Keycloak terms.
+Two other differences worth knowing: there are no realms, so users, groups and providers are global to the instance and several isolated IDPs mean several releases; and `akadmin` is an instance superuser with no realm-scoped equivalent, which is why its password is generated rather than `admin`/`admin`.
 
 ## Layout
 
